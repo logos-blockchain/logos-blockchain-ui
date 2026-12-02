@@ -7,7 +7,7 @@ import Logos.Layouts
 
 import "../controls"
 
-// Wallet section: Accounts, Transfer and Channel Deposit. Beside a list from
+// Wallet section: Accounts, Transfer, Bridge and Channel Deposit. Beside a list from
 // tablet width up; on a phone the list is the page and a section opens under
 // a "‹ Wallet" row.
 LogosSections {
@@ -26,6 +26,9 @@ LogosSections {
     // The LEZ channel a deposit can be pre-filled with, or empty when this
     // build carries none.
     property string lezChannelId: ""
+    // The backend replica: Transfer reads the From account's notes (how much one
+    // transfer can carry), Bridge makes the deposit.
+    property var backend: null
 
     // ---- Requests out (the host orchestrates these) ----
     signal refreshAccountsRequested()
@@ -53,6 +56,7 @@ LogosSections {
     sections: [
         { title: qsTr("Accounts") },
         { title: qsTr("Transfer") },
+        { title: qsTr("Bridge") },
         { title: qsTr("Channel Deposit") }
     ]
 
@@ -81,8 +85,23 @@ LogosSections {
             nodeOffReason: root.nodeOffReason
             accountRows: root.accountRows
             accountBalances: root.accountBalances
+            backend: root.backend
             onTransferRequested: (fromKeyHex, toKeyHex, amount) =>
                 root.transferRequested(fromKeyHex, toKeyHex, amount)
+            onCopyToClipboard: (text) => root.copyToClipboard(text)
+        }
+
+        // Bridge to LEZ, apart from Transfer: its own flow (an intent, a deposit,
+        // about 10 hours to finality), with room for the way back later.
+        BridgeView {
+            id: bridgeView
+            nodeOffSeverity: root.nodeOffSeverity
+            nodeRunning: root.nodeRunning
+            nodeOffReason: root.nodeOffReason
+            accountRows: root.accountRows
+            accountBalances: root.accountBalances
+            backend: root.backend
+            lezChannelPreset: root.lezChannelId
             onCopyToClipboard: (text) => root.copyToClipboard(text)
         }
 

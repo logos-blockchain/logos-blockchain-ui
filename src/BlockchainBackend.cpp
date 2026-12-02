@@ -31,6 +31,7 @@
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QStorageInfo>
+#include <QSysInfo>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -3921,6 +3922,85 @@ QVariantMap BlockchainBackend::channelDepositWithNotes(
     return result::toVariantMap(result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
         BLOCKCHAIN_MODULE_NAME, QStringLiteral("channel_deposit_with_notes"),
         args)));
+}
+
+QVariantMap BlockchainBackend::channelDeposit(
+    QString channelIdHex, QString fundingPublicKeyHex, QString amount, QString metadataBase58)
+{
+    if (!m_blockchainClient)
+        return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
+
+    // A bridge deposit is credited only to the account its metadata names, so
+    // unlike a plain channel deposit the metadata is required here.
+    if (metadataBase58.trimmed().isEmpty())
+        return result::toVariantMap(result::err(QStringLiteral("The deposit code is missing.")));
+    bool ok = false;
+    const QByteArray bytes = decodeBase58(metadataBase58, &ok);
+    if (!ok)
+        return result::toVariantMap(result::err(QStringLiteral("Invalid base58 deposit code.")));
+    const QString metadataHex = QString::fromLatin1(bytes.toHex());
+
+    // Canonical tokens from the view; the module takes lepta.
+    QString amountLepta;
+    QString amountError;
+    if (!leptaFromToken(amount, &amountLepta, &amountError))
+        return result::toVariantMap(result::err(amountError));
+
+    return result::toVariantMap(result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("channel_deposit"),
+        channelIdHex.trimmed().toLower(), fundingPublicKeyHex.trimmed().toLower(),
+        amountLepta, metadataHex, QString())));
+}
+
+QVariantMap BlockchainBackend::getChannelState(QString channelIdHex)
+{
+    if (!m_blockchainClient)
+        return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
+
+    return result::toVariantMap(result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_channel_state"),
+        channelIdHex.trimmed().toLower())));
+}
+
+namespace {
+QString manifestVersion(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("version")).toString();
+}
+}
+
+// The plugin's own path comes from the host's command line (--path <plugins>/<app>/<lib>.so);
+// the profile's modules sit beside plugins/. Each value is empty when it can't be read, and
+// the info line leaves it out rather than guess.
+QVariantMap BlockchainBackend::buildFacts()
+{
+    QVariantMap facts;
+    const QStringList args = QCoreApplication::arguments();
+    const int at = args.indexOf(QStringLiteral("--path"));
+    if (at >= 0 && at + 1 < args.size()) {
+        const QDir appDir = QFileInfo(args.at(at + 1)).absoluteDir();
+        facts.insert(QStringLiteral("appVersion"),
+                     manifestVersion(appDir.filePath(QStringLiteral("manifest.json"))));
+        QDir profile = appDir;
+        if (profile.cdUp() && profile.cdUp()) {
+            facts.insert(QStringLiteral("moduleVersion"),
+                         manifestVersion(profile.filePath(
+                             QStringLiteral("modules/blockchain_module/manifest.json"))));
+        }
+    }
+    // A portable Basecamp runs from an AppImage named after its release.
+    const QString appImage = QString::fromLocal8Bit(qgetenv("APPIMAGE"));
+    const QRegularExpressionMatch m =
+        QRegularExpression(QStringLiteral("-v(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+?)?)-(?:x86_64|aarch64)"))
+            .match(QFileInfo(appImage).fileName());
+    if (m.hasMatch())
+        facts.insert(QStringLiteral("basecampVersion"), m.captured(1));
+    facts.insert(QStringLiteral("platform"),
+                 QSysInfo::kernelType() + QLatin1Char('-') + QSysInfo::currentCpuArchitecture());
+    return facts;
 }
 
 void BlockchainBackend::clearBlocks()
