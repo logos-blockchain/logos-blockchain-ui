@@ -6,14 +6,16 @@ import Logos.Controls
 
 import "../Units.js" as Units
 
-// One transaction spends at most 255 notes, and the wallet spends the largest first.
-// Mining pays in many tiny notes, so a mined balance can be far more than one
-// transfer can carry (4,795 notes on 12-02: 18.32 TestToken held, 9.35 sendable).
+// One transfer spends at most 32 notes: its ZK signature takes one key per input
+// note, capped at MAX_ZK_SIGNING_KEYS (logos-blockchain kms/keys/src/keys/zk/public.rs).
+// The ledger's own cap of 255 inputs is never reached. The wallet spends the largest
+// notes first. Mining pays in many tiny notes, so a mined balance can be far more
+// than one transfer can carry.
 //
 // Under Amount this says how much one transfer can carry when the account has more
 // notes than that, blocks amounts above it (overLimit), and offers Combine: a
-// transfer to the same account of exactly the 255 largest notes' worth, which merges
-// them into one. Each round folds 254 more notes in, since the merged note is then
+// transfer to the same account of exactly the 32 largest notes' worth, which merges
+// them into one. Each round folds 31 more notes in, since the merged note is then
 // the largest. A round waits for its block before the next can start.
 ColumnLayout {
     id: root
@@ -23,8 +25,8 @@ ColumnLayout {
     property string amountLepta: ""      // what's being sent
     property bool enabled_: true         // node ready
 
-    readonly property int maxInputs: 255
-    // Kept back from the 255 notes' total to pay the fee; fees run ~0.00001.
+    readonly property int maxInputs: 32
+    // Kept back from the largest notes' total to pay the fee; fees run ~0.00001.
     readonly property double feeMarginLepta: 1000000
 
     property int noteCount: 0
