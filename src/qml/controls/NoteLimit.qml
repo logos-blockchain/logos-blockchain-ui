@@ -23,6 +23,9 @@ ColumnLayout {
     property var backend: null
     property string address: ""          // the From account
     property string amountLepta: ""      // what's being sent
+    // The From account's balance: when it changes (a send or bridge spent notes), the
+    // note list is read again, so the limit shown is never the one from before.
+    property string balanceLepta: ""
     property bool enabled_: true         // node ready
 
     readonly property int maxInputs: 32
@@ -40,37 +43,59 @@ ColumnLayout {
     property int polls: 0
     property string message: ""
 
-    function refresh() {
-        if (!root.backend || root.address.length === 0) { root.noteCount = 0; root.maxOneTxLepta = ""; return }
+    // The n largest notes' total minus the fee margin: what one transfer can carry.
+    function measure(notes) {
+        const values = notes.map(n => Number(n.value || 0)).sort((a, b) => b - a)
+        let top = 0
+        for (let i = 0; i < Math.min(values.length, root.maxInputs); ++i) top += values[i]
+        root.noteCount = values.length
+        root.maxOneTxLepta = String(Math.max(0, Math.floor(top - root.feeMarginLepta)))
+    }
+    // Reads the account's notes and passes them to done(notes); nothing on failure.
+    function readNotes(done) {
         const asked = root.address
         logos.watch(root.backend.getNotes(asked, ""), function (r) {
             if (asked !== root.address || !r || !r.success) return
             let notes = []
             try { notes = JSON.parse(String(r.value)).notes || [] } catch (e) { notes = [] }
-            const values = notes.map(n => Number(n.value || 0)).sort((a, b) => b - a)
-            let top = 0
-            for (let i = 0; i < Math.min(values.length, root.maxInputs); ++i) top += values[i]
-            root.noteCount = values.length
-            root.maxOneTxLepta = String(Math.max(0, Math.floor(top - root.feeMarginLepta)))
-            if (root.combining) root.checkCombined()
+            done(notes)
         }, function () {})
     }
+    function refresh() {
+        if (!root.backend || root.address.length === 0) { root.noteCount = 0; root.maxOneTxLepta = ""; return }
+        root.readNotes(function (notes) {
+            root.measure(notes)
+            if (root.combining) root.checkCombined()
+        })
+    }
     onAddressChanged: { root.message = ""; root.refresh() }
+    onBalanceLeptaChanged: root.refresh()
     onBackendChanged: root.refresh()
 
     function combine() {
         if (!root.backend || !root.limited || root.combining) return
         root.combining = true
-        root.countBeforeCombine = root.noteCount
         root.polls = 0
         root.message = qsTr("Combining %1 notes into one; waiting for a block…").arg(root.maxInputs)
-        logos.watch(root.backend.transferFunds(root.address, root.address, Units.canonical(root.maxOneTxLepta)),
-            function (r) {
-                if (r && r.success) { combineWait.start(); return }
+        // Sized from the notes as they are now: a cached list can still hold notes that
+        // a bridge or send has since spent, and the wallet would then reach for hundreds
+        // of tiny notes to make up the difference.
+        root.readNotes(function (notes) {
+            root.measure(notes)
+            root.countBeforeCombine = root.noteCount
+            if (!root.limited) {
                 root.combining = false
-                root.message = qsTr("Couldn't combine: %1").arg(r && r.error ? String(r.error) : "")
-            },
-            function (e) { root.combining = false; root.message = qsTr("Couldn't combine: %1").arg(String(e)) })
+                root.message = qsTr("The whole balance fits in one transfer now.")
+                return
+            }
+            logos.watch(root.backend.transferFunds(root.address, root.address, Units.canonical(root.maxOneTxLepta)),
+                function (r) {
+                    if (r && r.success) { combineWait.start(); return }
+                    root.combining = false
+                    root.message = qsTr("Couldn't combine: %1").arg(r && r.error ? String(r.error) : "")
+                },
+                function (e) { root.combining = false; root.message = qsTr("Couldn't combine: %1").arg(String(e)) })
+        })
     }
     function checkCombined() {
         if (root.noteCount <= root.countBeforeCombine - root.maxInputs + 10) {

@@ -368,6 +368,7 @@ ColumnLayout {
             backend: root.backend
             address: String(transferFromCombo.currentValue || "")
             amountLepta: root.amountLepta
+            balanceLepta: root.fromBalance
             enabled_: root.nodeReady
         }
         }
