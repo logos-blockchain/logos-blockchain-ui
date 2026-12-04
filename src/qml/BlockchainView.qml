@@ -58,8 +58,29 @@ Rectangle {
         return phase.toLowerCase()
     }
 
+    // blockchain.bridge: another app (the LEZ wallet) starts a bridge into one of its
+    // accounts. Open Wallet → Bridge with that account as the recipient; the person picks
+    // the amount and confirms here, as when this app asks. A handoff (metadata.json): the
+    // answer means "you are there", not "bridged", so Basecamp leaves the person here instead
+    // of returning them to the LEZ wallet, and nothing is sent without the review.
+    function openBridge(requestId, params) {
+        if (!walletView.showBridge(params)) {
+            logos.respond(requestId, false, undefined, "invalid_params")
+            return
+        }
+        for (let i = 0; i < sectionTabs.count; ++i) {
+            const tab = sectionTabs.itemAt(i)
+            if (tab && tab.objectName === "tabWallet") { sectionTabs.currentIndex = i; break }
+        }
+        logos.respond(requestId, true, {}, "")
+    }
+
     Connections {
         target: logos
+        function onIntentRequested(requestId, intent, params, requesterName) {
+            if (intent === "blockchain.bridge")
+                root.openBridge(requestId, params)
+        }
         function onViewModuleReadyChanged(moduleName, isReady) {
             if (moduleName === "blockchain_ui") {
                 root.ready = isReady && root.backend !== null

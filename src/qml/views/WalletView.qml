@@ -42,6 +42,13 @@ LogosSections {
 
     // ---- Results back in ----
     function setTransferHash(hash) { transferView.setTransferHash(hash) }
+    // The Bridge page with a LEZ account already chosen (blockchain.bridge); false when the
+    // account can't be used (no deposit code or channel).
+    function showBridge(lezTarget) {
+        if (!bridgeView.setLezTarget(lezTarget)) return false
+        root.currentIndex = 2   // LogosSections: opens the section on a phone too
+        return true
+    }
     function setTransferError(message) { transferView.setTransferError(message) }
     function setNotes(address, value) { channelDepositView.setNotes(address, value) }
     function setNotesError(address, message) {

@@ -62,6 +62,25 @@ ColumnLayout {
     readonly property bool channelDiffersFromPreset: lezChannel.length > 0
         && lezChannelPreset.length > 0 && lezChannel !== lezChannelPreset.toLowerCase()
 
+    // A LEZ account to bridge into, as the LEZ wallet gives it: when this app asks
+    // (lez.deposit_target) or when the LEZ wallet starts the bridge (blockchain.bridge).
+    // The channel belongs to the network, not to an account: an app that only knows a
+    // person's deposit code (an address book) leaves it out, and this build's LEZ channel
+    // is used. The LEZ wallet still names the one its sequencer reads, which wins.
+    // Returns false for a target without a usable deposit code or channel.
+    function setLezTarget(data) {
+        const given = String((data && data.channel_id) || "")
+        const channel = /^[0-9a-fA-F]{64}$/.test(given) ? given : root.lezChannelPreset
+        if (!data || !/^[1-9A-HJ-NP-Za-km-z]+$/.test(String(data.deposit_code || ""))
+                || !/^[0-9a-fA-F]{64}$/.test(channel))
+            return false
+        root.lezNote = ""
+        root.lezTarget = Object.assign({}, data, { channel_id: channel })
+        root.reviewing = false
+        root.checkChannel(channel)
+        return true
+    }
+
     function chooseLezAccount() {
         root.lezNote = ""
         if (typeof logos === "undefined" || !logos.request) {
@@ -70,18 +89,9 @@ ColumnLayout {
         }
         logos.request("lez.deposit_target", {}, function (res) {
             const data = res && res.ok ? res.data : null
-            // The channel belongs to the network, not to an account: an app that only
-            // knows a person's deposit code (an address book) leaves it out, and this
-            // build's LEZ channel is used. The LEZ wallet still names the one its
-            // sequencer reads, which wins.
-            const given = String((data && data.channel_id) || "")
-            const channel = /^[0-9a-fA-F]{64}$/.test(given) ? given : root.lezChannelPreset
-            if (data && /^[1-9A-HJ-NP-Za-km-z]+$/.test(String(data.deposit_code || ""))
-                    && /^[0-9a-fA-F]{64}$/.test(channel)) {
-                root.lezTarget = Object.assign({}, data, { channel_id: channel })
-                root.reviewing = false
-                root.checkChannel(channel)
-            } else if (res && !res.ok && res.error === "unavailable") {
+            if (data && root.setLezTarget(data))
+                return
+            if (res && !res.ok && res.error === "unavailable") {
                 root.lezNote = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
             } else if (res && !res.ok && res.error === "cancelled") {
                 root.lezNote = qsTr("Cancelled.")
