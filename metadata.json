@@ -18,7 +18,8 @@
     "/ip4/65.109.51.37/udp/50001/quic-v1/p2p/12D3KooWSQc7CcGtvWDPF1yCbBthFnQjprfCVHmfmNDUrSmqQsU1"
   ],
   "provides": [
-    { "intent": "blockchain.bridge", "handoff": true }
+    { "intent": "blockchain.bridge", "handoff": true },
+    { "intent": "blockchain.withdraw_target" }
   ],
   "uses": [
     { "intent": "lez.deposit_target", "cardinality": "single" },

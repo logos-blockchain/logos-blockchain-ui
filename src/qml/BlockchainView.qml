@@ -75,11 +75,42 @@ Rectangle {
         logos.respond(requestId, true, {}, "")
     }
 
+    // blockchain.withdraw_target: the LEZ app's LEZ → L1 bridge asks for an account to receive
+    // the withdrawal. The person picks one in a dialog; the answer is its public key. One at a
+    // time: a newer request cancels the one waiting.
+    QtObject {
+        id: withdrawTarget
+        property string requestId: ""
+
+        function receive(reqId) {
+            if (requestId.length > 0)
+                logos.respond(requestId, false, undefined, "cancelled")
+            requestId = reqId
+            withdrawTargetDialog.ask()
+        }
+        function finish(ok, data, error) {
+            if (requestId.length === 0) return
+            logos.respond(requestId, ok, data, error)
+            requestId = ""
+        }
+    }
+
+    WithdrawTargetDialog {
+        id: withdrawTargetDialog
+        accountRows: root.backend ? root.backend.accountRows : []
+        onChosen: function (publicKeyHex, label) {
+            withdrawTarget.finish(true, { public_key_hex: publicKeyHex, label: label }, "")
+        }
+        onCancelled: withdrawTarget.finish(false, undefined, "cancelled")
+    }
+
     Connections {
         target: logos
         function onIntentRequested(requestId, intent, params, requesterName) {
             if (intent === "blockchain.bridge")
                 root.openBridge(requestId, params)
+            else if (intent === "blockchain.withdraw_target")
+                withdrawTarget.receive(requestId)
         }
         function onViewModuleReadyChanged(moduleName, isReady) {
             if (moduleName === "blockchain_ui") {
