@@ -32,6 +32,10 @@
 #include <QSignalBlocker>
 #include <QStorageInfo>
 #include <QSysInfo>
+
+#if defined(Q_OS_UNIX)
+#include <dlfcn.h>
+#endif
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -3963,6 +3967,19 @@ QVariantMap BlockchainBackend::getChannelState(QString channelIdHex)
 }
 
 namespace {
+// This library's own file (<plugins>/<app>/<lib>.so), from the dynamic loader. Not
+// QCoreApplication::arguments(): since #107 the backend runs in the core-module host, where
+// reading the command line crashed the backend process (signal 11) on the first call.
+QString thisLibraryPath()
+{
+#if defined(Q_OS_UNIX)
+    Dl_info info;
+    if (dladdr(reinterpret_cast<void*>(&thisLibraryPath), &info) && info.dli_fname)
+        return QString::fromLocal8Bit(info.dli_fname);
+#endif
+    return {};
+}
+
 QString manifestVersion(const QString& path)
 {
     QFile f(path);
@@ -3972,16 +3989,15 @@ QString manifestVersion(const QString& path)
 }
 }
 
-// The plugin's own path comes from the host's command line (--path <plugins>/<app>/<lib>.so);
-// the profile's modules sit beside plugins/. Each value is empty when it can't be read, and
-// the info line leaves it out rather than guess.
+// The plugin's own path (<plugins>/<app>/<lib>.so) names the app's folder; the profile's
+// modules sit beside plugins/. Each value is empty when it can't be read, and the info line
+// leaves it out rather than guess.
 QVariantMap BlockchainBackend::buildFacts()
 {
     QVariantMap facts;
-    const QStringList args = QCoreApplication::arguments();
-    const int at = args.indexOf(QStringLiteral("--path"));
-    if (at >= 0 && at + 1 < args.size()) {
-        const QDir appDir = QFileInfo(args.at(at + 1)).absoluteDir();
+    const QString libraryPath = thisLibraryPath();
+    if (!libraryPath.isEmpty()) {
+        const QDir appDir = QFileInfo(libraryPath).absoluteDir();
         facts.insert(QStringLiteral("appVersion"),
                      manifestVersion(appDir.filePath(QStringLiteral("manifest.json"))));
         QDir profile = appDir;
