@@ -166,13 +166,15 @@ ColumnLayout {
                     objectName: "transferToMyAccounts"
                     text: qsTr("My accounts")
                     enabled: root.accountRows.length > 1
-                    onClicked: ownAccountsMenu.popupUnder(myAccountsButton)
+                    onClicked: ownAccountsMenu.popupUnder(transferToField)
                 }
             }
 
             // Your other accounts, without the one sending.
             LogosMenu {
                 id: ownAccountsMenu
+                // As wide as the field it opens under, so the keys have room.
+                width: transferToField.width
                 Instantiator {
                     model: root.accountRows
                     delegate: LogosMenuItem {

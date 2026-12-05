@@ -73,7 +73,7 @@ ColumnLayout {
         readonly property bool overBalance: /^[0-9]+$/.test(fromPicker.balance) && Units.compareLepta(d.amountLepta, fromPicker.balance) > 0
 
         readonly property string targetName: root.target ? String(root.target.label || root.target.accountId || "") : ""
-        readonly property string targetSource: root.target ? (String(root.target.source || "").length > 0 ? qsTr("named by %1").arg(root.target.source) : qsTr("named by the app you picked")) : ""
+        readonly property string targetSource: root.target ? (String(root.target.source || "").length > 0 ? qsTr("Named by %1").arg(root.target.source) : qsTr("Named by the app you picked")) : ""
 
         readonly property bool canReview: d.nodeReady && !d.bridging && d.fromAddress.length > 0 && root.target !== null && root.channelCheck === "ok" && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit
 
