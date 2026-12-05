@@ -162,12 +162,13 @@ ColumnLayout {
 
             RowLayout {
                 spacing: Theme.spacing.small
+                // Until an account is chosen, the button alone, full width.
                 LogosText {
                     objectName: "bridgeToName"
                     Layout.fillWidth: true
+                    visible: root.target !== null
                     wrapMode: Text.WordWrap
-                    color: root.target ? Theme.palette.text : Theme.palette.textSecondary
-                    text: root.target ? d.targetName : qsTr("Pick a LEZ account: one of yours from LEZ Wallet, or a contact's from an address book.")
+                    text: d.targetName
                 }
                 LogosButton {
                     objectName: "bridgeRecheckChannel"
@@ -177,6 +178,7 @@ ColumnLayout {
                 }
                 LogosButton {
                     objectName: "chooseLezAccount"
+                    Layout.fillWidth: root.target === null
                     text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
                     enabled: !d.bridging
                     onClicked: root.chooseAccountRequested()
