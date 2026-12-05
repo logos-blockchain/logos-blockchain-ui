@@ -19,11 +19,10 @@
   ],
   "provides": [
     { "intent": "blockchain.bridge", "handoff": true },
-    { "intent": "blockchain.withdraw_target" }
+    { "intent": "blockchain.receive_address" }
   ],
   "uses": [
-    { "intent": "lez.deposit_target", "cardinality": "single" },
-    { "intent": "blockchain.receive_address", "cardinality": "single" }
+    { "intent": "lez.choose_deposit_account", "cardinality": "single" }
   ],
   "lez_channel_id": "0404040404040404040404040404040404040404040404040404040404040404",
   "nix": {

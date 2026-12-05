@@ -1,279 +1,116 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 import "../controls"
 import "../Units.js" as Units
 
-// Transfer funds panel. Extracted from the former WalletView.
+// Bridge to LEZ: tokens from a Logos Blockchain account into a LEZ account. Data in,
+// signals out; BlockchainView asks other apps, checks the channel and runs the deposit
+// (BlockchainBackend.bridgeToLez).
 ColumnLayout {
     id: root
 
-    // Rows, not the remoted model: the replica lands count-first, and a combo's
-    // currentValue reads at currentIndex — so a quick Send could transfer from
-    // an empty key. A QVariantList lands whole.
+    // ---- Data in ----
     required property var accountRows
-    // Lepta by lowercase address without 0x. The rows aren't rebuilt when a balance
-    // moves (that would reset the picker), so balances are read from here.
     property var accountBalances: ({})
-    function balanceOf(address) {
-        const key = String(address || "").toLowerCase().replace(/^0x/, "")
-        const v = root.accountBalances ? root.accountBalances[key] : undefined
-        return v !== undefined && v !== null ? String(v) : ""
-    }
-
     property bool nodeRunning: false
-    // Running AND caught up: nodeOffReason is empty only then. A node still catching
-    // up reports zero balances and may put a transaction on a branch that loses (the
-    // 12-01 deposit), so the whole form waits for this.
-    readonly property bool nodeReady: nodeRunning && nodeOffReason.length === 0
-    // The review dialog follows `reviewing`; opened and closed here rather than bound,
-    // since closing a popup (Esc, a click outside) would break a binding on visible.
-    onReviewingChanged: {
-        if (root.reviewing && root.lezTarget !== null)
-            bridgeReviewDialog.open()
-        else
-            bridgeReviewDialog.close()
-    }
     // Why the node cannot answer, or empty when it can.
     property string nodeOffReason: ""
     // A LogosNotice.Severity for the banner above.
     property int nodeOffSeverity: LogosNotice.Info
-
-
-    // --- Bridge to LEZ ---
-    // The backend replica, for the deposit and the channel check, and this build's
-    // LEZ channel preset (metadata lez_channel_id), to compare with the wallet's.
-    property var backend: null
-    property string lezChannelPreset: ""
-        // What the LEZ wallet answered to lez.deposit_target: account_id, deposit_code,
-    // channel_id, … ; null until it answers.
-    property var lezTarget: null
-    property string lezNote: ""
-    // "", "checking", "ok", "missing", or "error"
+    // The LEZ account to bridge into, as BlockchainView accepted it:
+    // {accountId, label, depositCode, source} or null. `source` is the host-attested
+    // name of the app that filled it in (blockchain.bridge), or "" when the person
+    // picked the app themselves (lez.choose_deposit_account).
+    property var target: null
+    // Why the last account request gave nothing, or a request that was refused.
+    property string targetNote: ""
+    // This build's LEZ channel (metadata lez_channel_id); the only one a deposit goes to.
+    property string lezChannel: ""
+    // "", "checking", "ok", "missing" or "error", with the error's text.
     property string channelCheck: ""
     property string channelCheckDetail: ""
-    property bool reviewing: false
-    property bool bridging: false
-    readonly property string lezChannel: lezTarget ? String(lezTarget.channel_id || "").toLowerCase() : ""
-    readonly property bool channelDiffersFromPreset: lezChannel.length > 0
-        && lezChannelPreset.length > 0 && lezChannel !== lezChannelPreset.toLowerCase()
+    // BlockchainBackend.bridgeState: {active, step, amountLepta, to, splitHash, hash, error}.
+    property var bridgeState: ({})
+    // BlockchainBackend.noteLimits and combineState.
+    property var noteLimits: ({})
+    property var combineState: ({})
 
-    // A LEZ account to bridge into, as the LEZ wallet gives it: when this app asks
-    // (lez.deposit_target) or when the LEZ wallet starts the bridge (blockchain.bridge).
-    // The channel belongs to the network, not to an account: an app that only knows a
-    // person's deposit code (an address book) leaves it out, and this build's LEZ channel
-    // is used. The LEZ wallet still names the one its sequencer reads, which wins.
-    // Returns false for a target without a usable deposit code or channel.
-    function setLezTarget(data) {
-        const given = String((data && data.channel_id) || "")
-        const channel = /^[0-9a-fA-F]{64}$/.test(given) ? given : root.lezChannelPreset
-        if (!data || !/^[1-9A-HJ-NP-Za-km-z]+$/.test(String(data.deposit_code || ""))
-                || !/^[0-9a-fA-F]{64}$/.test(channel))
-            return false
-        root.lezNote = ""
-        root.lezTarget = Object.assign({}, data, { channel_id: channel })
-        root.reviewing = false
-        root.checkChannel(channel)
-        return true
-    }
+    // ---- Signals out ----
+    signal chooseAccountRequested
+    signal channelRecheckRequested
+    signal bridgeRequested(string fromKeyHex, string amount, string depositCode, string toLabel)
+    signal noteLimitWanted(string addressHex)
+    signal combineRequested(string addressHex)
 
-    function chooseLezAccount() {
-        root.lezNote = ""
-        if (typeof logos === "undefined" || !logos.request) {
-            root.lezNote = qsTr("This Basecamp can't ask other apps (no intents).")
-            return
-        }
-        logos.request("lez.deposit_target", {}, function (res) {
-            const data = res && res.ok ? res.data : null
-            if (data && root.setLezTarget(data))
-                return
-            if (res && !res.ok && res.error === "unavailable") {
-                root.lezNote = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
-            } else if (res && !res.ok && res.error === "cancelled") {
-                root.lezNote = qsTr("Cancelled.")
-            } else {
-                root.lezNote = qsTr("That app didn't return a LEZ account. %1").arg(res && res.error ? res.error : "")
+    QtObject {
+        id: d
+
+        // Running AND caught up: nodeOffReason is empty only then. A node still catching
+        // up reports zero balances and may put a transaction on a branch that loses (the
+        // 12-01 deposit), so the whole form waits for this.
+        readonly property bool nodeReady: root.nodeRunning && root.nodeOffReason.length === 0
+        readonly property bool bridging: !!root.bridgeState.active
+        readonly property string step: String(root.bridgeState.step || "")
+
+        // The account to send from: as picked, then whatever the picker shows.
+        property string pickedFrom: ""
+        readonly property string fromAddress: fromPicker.selected
+        onFromAddressChanged: if (d.fromAddress.length > 0)
+            root.noteLimitWanted(d.fromAddress)
+
+        readonly property string amountText: Units.normalizeInput(amountField.text)
+        readonly property string amountLepta: Units.toLepta(d.amountText)
+        // An unknown balance says nothing about affordability, so it must not read
+        // as "insufficient".
+        readonly property bool overBalance: /^[0-9]+$/.test(fromPicker.balance) && Units.compareLepta(d.amountLepta, fromPicker.balance) > 0
+
+        readonly property string targetName: root.target ? String(root.target.label || root.target.accountId || "") : ""
+        readonly property string targetSource: root.target ? (String(root.target.source || "").length > 0 ? qsTr("named by %1").arg(root.target.source) : qsTr("named by the app you picked")) : ""
+
+        readonly property bool canReview: d.nodeReady && !d.bridging && d.fromAddress.length > 0 && root.target !== null && root.channelCheck === "ok" && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit
+
+        readonly property string stepText: {
+            const amount = Units.format(String(root.bridgeState.amountLepta || ""));
+            switch (d.step) {
+            case "finding":
+                return qsTr("Looking for a note of exactly %1…").arg(amount);
+            case "splitting":
+                return qsTr("Step 1 of 2: making a note of exactly %1…").arg(amount);
+            case "waiting":
+                return qsTr("Step 1 of 2: waiting for that note to reach a block (usually a minute or two)…");
+            case "depositing":
+                return String(root.bridgeState.splitHash || "").length > 0 ? qsTr("Step 2 of 2: depositing…") : qsTr("Depositing…");
             }
-        })
-    }
-
-    // Does the channel exist on the network this node follows? A wallet on another
-    // network names a channel this chain has never seen.
-    function checkChannel(channelHex) {
-        root.channelCheck = ""
-        root.channelCheckDetail = ""
-        if (!root.backend) return
-        root.channelCheck = "checking"
-        logos.watch(root.backend.getChannelState(channelHex),
-            function (result) {
-                if (result.success && result.value && String(result.value) !== "null") {
-                    root.channelCheck = "ok"
-                } else if (result.success) {
-                    root.channelCheck = "missing"
-                } else {
-                    root.channelCheck = "error"
-                    root.channelCheckDetail = String(result.error || "")
-                }
-            },
-            function (error) { root.channelCheck = "error"; root.channelCheckDetail = String(error) })
-    }
-
-    // --- Bridging with whole notes ---
-    // The amount-based deposit splits a note and deposits the new one in the same
-    // tx, and leaders never include that shape (logos-blockchain#4337). So deposit
-    // whole notes instead: use a note worth exactly the amount, or make one first
-    // with a transfer to yourself and deposit it once it is in a block.
-    property string bridgeStep: ""      // what the status card says while bridging
-    // The bridge runs in the background once confirmed, so the form can change while it
-    // does: everything it needs is taken from the form here, when it starts.
-    property var job: ({})
-    property string splitHash: ""       // the transfer that made the exact note
-    property int notePolls: 0
-    readonly property string bridgeMaxFee: "0.001"   // TestToken; fees run ~0.00001
-
-    function bridgeFail(message) {
-        noteWaitTimer.stop()
-        root.bridging = false
-        root.reviewing = false
-        root.bridgeStep = ""
-        root.setTransferError(message)
-    }
-
-    function bridge() {
-        if (!root.backend || !root.lezTarget) return
-        root.job = {
-            from: String(transferFromCombo.currentValue || "").trim(),
-            amountLepta: root.amountLepta,
-            amountText: Units.normalizeInput(transferAmountField.text),
-            depositCode: String(root.lezTarget.deposit_code),
-            channel: root.lezChannel,
-            to: String(root.lezTarget.account_id || root.lezTarget.label || "")
+            return "";
         }
-        root.resultHash = ""
-        root.resultError = ""
-        root.reviewing = false          // closes the dialog; the status card takes over
-        root.bridging = true
-        root.splitHash = ""
-        root.notePolls = 0
-        root.bridgeStep = qsTr("Looking for a note of exactly %1…").arg(Units.format(root.job.amountLepta))
-        root.findExactNote(true)
-    }
 
-    // Reads the account's notes and deposits one worth exactly the amount. With
-    // none, either makes one (first look) or keeps waiting for the split to land.
-    function findExactNote(firstLook) {
-        const from = root.job.from
-        logos.watch(root.backend.getNotes(from, ""),
-            function (result) {
-                if (!root.bridging) return
-                if (!result.success) {
-                    root.bridgeFail(String(result.error || qsTr("Couldn't read this account's notes.")))
-                    return
-                }
-                let notes = []
-                try { notes = JSON.parse(String(result.value)).notes || [] } catch (e) { notes = [] }
-                const exact = notes.find(n => String(n.value) === root.job.amountLepta)
-                if (exact) {
-                    root.depositNote(String(exact.id))
-                } else if (firstLook) {
-                    root.splitExactNote(from)
-                } else if (++root.notePolls >= 60) {
-                    root.bridgeFail(qsTr("The exact note didn't reach a block within 10 minutes (transfer %1). Nothing was deposited; try again later.").arg(root.splitHash))
-                } else {
-                    noteWaitTimer.start()
-                }
-            },
-            function (error) { root.bridgeFail(String(error)) })
-    }
+        readonly property string channelText: {
+            switch (root.channelCheck) {
+            case "checking":
+                return qsTr("Checking the LEZ channel on this network…");
+            case "ok":
+                return qsTr("LEZ channel found on this network.");
+            case "missing":
+                return qsTr("This version's LEZ channel doesn't exist on the network this node follows.");
+            case "error":
+                return qsTr("Couldn't confirm the LEZ channel: %1").arg(root.channelCheckDetail);
+            }
+            return "";
+        }
 
-    // Step 1 of 2: a transfer to yourself that leaves a note of exactly the amount.
-    function splitExactNote(from) {
-        root.bridgeStep = qsTr("Step 1 of 2: making a note of exactly %1…").arg(Units.format(root.job.amountLepta))
-        logos.watch(root.backend.transferFunds(from, from, root.job.amountText),
-            function (result) {
-                if (!root.bridging) return
-                if (!result.success) {
-                    root.bridgeFail(String(result.error || qsTr("Couldn't prepare the exact amount.")))
-                    return
-                }
-                root.splitHash = String(result.value)
-                root.bridgeStep = qsTr("Step 1 of 2: waiting for that note to reach a block (usually a minute or two)…")
-                noteWaitTimer.start()
-            },
-            function (error) { root.bridgeFail(String(error)) })
-    }
-
-    // Step 2 of 2 (or the only step): deposit the whole note into the channel.
-    function depositNote(noteId) {
-        const from = root.job.from
-        root.bridgeStep = root.splitHash.length > 0 ? qsTr("Step 2 of 2: depositing…") : qsTr("Depositing…")
-        logos.watch(root.backend.channelDepositWithNotes(root.job.channel, [noteId],
-                                                         root.job.depositCode,
-                                                         from, [from], root.bridgeMaxFee, ""),
-            function (result) {
-                root.bridging = false
-                root.reviewing = false
-                root.bridgeStep = ""
-                if (result.success) root.setTransferHash(String(result.value))
-                else root.setTransferError(String(result.error || qsTr("The deposit failed.")))
-            },
-            function (error) { root.bridgeFail(String(error)) })
-    }
-
-    Timer {
-        id: noteWaitTimer
-        interval: 10000
-        repeat: false
-        onTriggered: if (root.bridging) root.findExactNote(false)
-    }
-
-    // The account to send from, as picked; nothing until the user picks.
-    property string fromAddress: ""
-    signal copyToClipboard(string text)
-
-    // The selected source's balance, for the availability check below. Reading
-    // the row rather than currentValue: currentValue is the address.
-    readonly property var fromRow:
-        transferFromCombo.currentIndex >= 0
-        && transferFromCombo.currentIndex < accountRows.length
-            ? accountRows[transferFromCombo.currentIndex] : null
-    // A missing entry means the balance is not known yet (zero balances are listed as "0").
-    readonly property string fromBalance: fromRow ? root.balanceOf(fromRow.address) : ""
-
-    readonly property string amountLepta:
-        Units.toLepta(Units.normalizeInput(transferAmountField.text))
-    // NaN when either side is not a figure — an unfetched balance cannot say
-    // anything about affordability, so it must not read as "insufficient".
-    // An unknown balance says nothing about affordability, so it must not read
-    // as "insufficient".
-    readonly property bool overBalance:
-        /^[0-9]+$/.test(fromBalance) && Units.compareLepta(amountLepta, fromBalance) > 0
-
-    property string resultHash: ""
-    property string resultError: ""
-
-    function shortKey(key) {
-        return key.length > 16 ? key.slice(0, 8) + "…" + key.slice(-6) : key
-    }
-
-    function setTransferHash(hash) {
-        noteLimit.refresh()
-        root.resultHash = hash
-        root.resultError = ""
-    }
-
-    function setTransferError(message) {
-        root.resultError = message
-        root.resultHash = ""
+        // The backend keys noteLimits and combineState by lowercase hex without 0x.
+        readonly property string fromKey: d.fromAddress.toLowerCase().replace(/^0x/, "")
     }
 
     spacing: Theme.spacing.large
-    // Fill the wallet stack explicitly: the form below doesn't fill, so this layout
-    // wouldn't either, and the stack would then shrink it to 560 at the left edge.
     Layout.fillWidth: true
     Layout.fillHeight: true
     Layout.minimumWidth: 0
@@ -283,369 +120,212 @@ ColumnLayout {
         reasonSeverity: root.nodeOffSeverity
     }
 
-    // Bridge to LEZ, in the LEZ wallet's Send pattern: From, To and Amount each on its
-    // own panel (the review dialog says how long it takes). Centred
-    // and capped so the form doesn't stretch across a wide window.
+    // From, To and Amount, centred and capped so the form doesn't stretch across a
+    // wide window (the LEZ app's Send uses the same width).
     ColumnLayout {
-        // At most 560 wide and centred. fillWidth must be off explicitly: a nested
-        // layout fills by default when its children do, and a filling item is laid
-        // out across the whole column (or from its left edge when capped).
+        id: form
+        readonly property int maxWidth: 560
         Layout.fillWidth: false
         Layout.minimumWidth: 0
-        Layout.preferredWidth: Math.min(560, root.width)
-        Layout.maximumWidth: 560
+        Layout.preferredWidth: Math.min(form.maxWidth, root.width)
+        Layout.maximumWidth: form.maxWidth
         Layout.alignment: Qt.AlignHCenter
-        spacing: Theme.spacing.medium
-        // Greyed and inert until the node can answer; the notice above says why.
-        enabled: root.nodeReady
-        opacity: root.nodeReady ? 1 : 0.4
+        spacing: Theme.spacing.large
+        // Inert until the node can answer; the notice above says why.
+        enabled: d.nodeReady
 
-        FieldBlock {
-        label: qsTr("From")
-        labelPixelSize: Theme.typography.primaryText
-
-        AccountComboBox {
-            id: transferFromCombo
-            objectName: "bridgeFromCombo"
+        LogosFormField {
             Layout.fillWidth: true
-            implicitHeight: 40
-            background: Rectangle {
-                radius: Theme.spacing.radiusSmall
-                color: Theme.palette.backgroundInset
-                border.width: 1
-                border.color: transferFromCombo.activeFocus
-                              ? Theme.palette.overlayOrange
-                              : "transparent"
-            }
-            model: root.accountRows
-            address: root.fromAddress
-            onPicked: function(address) { root.fromAddress = address }
-            placeholderText: qsTr("From account")
-            editable: false
+            label: qsTr("From")
 
-            delegate: LogosItemDelegate {
-                required property var modelData
-                required property int index
-                width: transferFromCombo.width
-                implicitHeight: Math.max(
-                    36, implicitContentHeight + topPadding + bottomPadding)
-                highlighted: transferFromCombo.highlightedIndex === index
-                // A shortened key, so the balance on the right always has room;
-                // an account with nothing reads 0 rather than blank.
-                contentItem: AccountSummary {
-                    keyName: modelData.name || ""
-                    roleLabel: modelData.roleLabel || ""
-                    address: root.shortKey(modelData.address || "")
-                    balance: root.nodeReady ? root.balanceOf(modelData.address) : ""
-                    balanceColor: Theme.palette.primary
+            FromAccountPicker {
+                id: fromPicker
+                objectName: "bridgeFromCombo"
+                model: root.accountRows
+                balances: root.accountBalances
+                ready: d.nodeReady
+                address: d.pickedFrom
+                onPicked: function (address) {
+                    d.pickedFrom = address;
                 }
             }
         }
 
-        }
-
-        FieldBlock {
-        label: qsTr("To")
-        labelPixelSize: Theme.typography.primaryText
-
-        // Bridge: the LEZ wallet picks the account and answers with its deposit
-        // code and channel, so nothing is copied by hand.
-        ColumnLayout {
+        LogosFormField {
+            objectName: "bridgeToField"
             Layout.fillWidth: true
-            spacing: Theme.spacing.small
+            label: qsTr("To")
+            // Who filled the recipient in, and whether this version's channel is on this
+            // network; a refused request or a failed check is the error.
+            help: root.target ? d.targetSource + ". " + d.channelText : ""
+            error: root.targetNote.length > 0 ? root.targetNote : (root.channelCheck === "missing" || root.channelCheck === "error") ? d.channelText : ""
 
             RowLayout {
-                Layout.fillWidth: true
                 spacing: Theme.spacing.small
                 LogosText {
+                    objectName: "bridgeToName"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: root.lezTarget ? Theme.palette.text : Theme.palette.textSecondary
-                    text: root.lezTarget
-                          ? String(root.lezTarget.account_id || root.lezTarget.label || "")
-                          : qsTr("Pick a LEZ account: one of yours from LEZ Wallet, or a contact's from an address book.")
+                    color: root.target ? Theme.palette.text : Theme.palette.textSecondary
+                    text: root.target ? d.targetName : qsTr("Pick a LEZ account: one of yours from LEZ Wallet, or a contact's from an address book.")
+                }
+                LogosButton {
+                    objectName: "bridgeRecheckChannel"
+                    visible: root.target !== null && root.channelCheck === "error"
+                    text: qsTr("Retry")
+                    onClicked: root.channelRecheckRequested()
                 }
                 LogosButton {
                     objectName: "chooseLezAccount"
-                    text: root.lezTarget ? qsTr("Change") : qsTr("Choose LEZ account")
-                    enabled: !root.reviewing && !root.bridging
-                    onClicked: root.chooseLezAccount()
-                }
-            }
-
-            LogosText {
-                Layout.fillWidth: true
-                visible: text.length > 0
-                wrapMode: Text.WordWrap
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.error
-                text: root.lezNote
-            }
-
-            LogosText {
-                Layout.fillWidth: true
-                visible: root.lezTarget !== null
-                wrapMode: Text.WrapAnywhere
-                font.pixelSize: Theme.typography.secondaryText
-                color: root.channelCheck === "ok" ? Theme.palette.textSecondary : Theme.palette.error
-                text: {
-                    const ch = root.lezChannel.slice(0, 8) + "…" + root.lezChannel.slice(-4)
-                    if (root.channelCheck === "checking") return qsTr("Checking channel %1 on this network…").arg(ch)
-                    if (root.channelCheck === "ok")
-                        return qsTr("Channel %1 found on this network.").arg(ch)
-                               + (root.channelDiffersFromPreset ? " " + qsTr("(Not this build's LEZ testnet preset; the wallet's sequencer reads it, so it is used.)") : "")
-                    if (root.channelCheck === "missing")
-                        return qsTr("Channel %1 doesn't exist on the network this node follows. Is the LEZ wallet set to the same network (testnet)?").arg(ch)
-                    if (root.channelCheck === "error")
-                        return qsTr("Couldn't check channel %1: %2").arg(ch).arg(root.channelCheckDetail)
-                    return ""
+                    text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
+                    enabled: !d.bridging
+                    onClicked: root.chooseAccountRequested()
                 }
             }
         }
 
-        }
-
-        FieldBlock {
-        label: qsTr("Amount")
-        labelPixelSize: Theme.typography.primaryText
-
-        LogosTextField {
-            id: transferAmountField
-            objectName: "bridgeAmount"
+        LogosFormField {
             Layout.fillWidth: true
-            rightPadding: unitLabel.width + 24
-            placeholderText: "0" + Qt.locale().decimalPoint + "00"
-            validator: RegularExpressionValidator {
-                regularExpression: Units.inputRegExp(Qt.locale())
+            label: qsTr("Amount")
+            help: d.nodeReady && Units.format(fromPicker.balance).length > 0 ? qsTr("%1 available").arg(Units.format(fromPicker.balance)) : ""
+            error: d.overBalance ? qsTr("More than this account holds.") : ""
+
+            LogosTextField {
+                id: amountField
+                objectName: "bridgeAmount"
+                rightPadding: unitLabel.width + 2 * Theme.spacing.medium
+                placeholderText: "0" + Qt.locale().decimalPoint + "00"
+                validator: RegularExpressionValidator {
+                    regularExpression: Units.inputRegExp(Qt.locale())
+                }
+
+                LogosText {
+                    id: unitLabel
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing.medium
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Units.SYMBOL
+                    font.pixelSize: Theme.typography.secondaryText
+                }
             }
-            Component.onCompleted: if (backgroundItem) backgroundItem.color = Theme.palette.backgroundInset
-
-            LogosText {
-                id: unitLabel
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                text: Units.SYMBOL
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.text
-            }
-        }
-
-        LogosText {
-            Layout.fillWidth: true
-            visible: root.nodeReady && Units.format(root.fromBalance).length > 0
-            textFormat: Text.StyledText
-            text: qsTr("<font color=\"%1\">%2</font> available")
-                  .arg(Theme.palette.primary).arg(Units.format(root.fromBalance))
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.textSecondary
-        }
-
-        LogosText {
-            Layout.fillWidth: true
-            visible: root.overBalance
-            text: qsTr("More than this account holds.")
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.error
-            wrapMode: Text.WordWrap
         }
 
         NoteLimit {
             id: noteLimit
             Layout.fillWidth: true
-            backend: root.backend
-            address: String(transferFromCombo.currentValue || "")
-            amountLepta: root.amountLepta
-            balanceLepta: root.fromBalance
-            enabled_: root.nodeReady
-        }
+            limit: root.noteLimits[d.fromKey] || ({})
+            combine: String(root.combineState.address || "") === d.fromKey ? root.combineState : ({})
+            amountLepta: d.amountLepta
+            ready: d.nodeReady
+            onCombineRequested: root.combineRequested(d.fromAddress)
         }
 
-        RowLayout {
+        LogosButton {
+            objectName: "reviewBridge"
             Layout.fillWidth: true
-            spacing: Theme.spacing.small
-
-            LogosButton {
-                id: reviewBridgeButton
-                objectName: "reviewBridge"
-                visible: !root.reviewing
-                Layout.fillWidth: true
-                variant: LogosButton.Variant.Primary
-                Layout.alignment: Qt.AlignTop
-                text: qsTr("Review bridge")
-                // A missing channel is a wrong network: the deposit would go nowhere.
-                enabled: root.nodeReady && !root.bridging
-                         && String(transferFromCombo.currentValue || "").trim().length > 0
-                         && root.lezTarget !== null
-                         && root.channelCheck !== "missing"
-                         && root.amountLepta.length > 0
-                         && !root.overBalance
-                         && !noteLimit.overLimit
-                onClicked: { root.resultHash = ""; root.resultError = ""; root.reviewing = true }
-            }
-
+            variant: LogosButton.Variant.Primary
+            text: qsTr("Review bridge")
+            // Only into this version's channel, and only once it's confirmed on this
+            // network: a deposit into a channel that isn't there goes nowhere.
+            enabled: d.canReview
+            onClicked: reviewDialog.open()
         }
 
-        // The review is a modal: on a short window the inline panel ran off the
-        // bottom with no way to scroll to Confirm.
-        LogosDialog {
-            id: bridgeReviewDialog
-            objectName: "bridgeReview"
-            readonly property Item hostOverlay: Overlay.overlay
-            parent: hostOverlay
-            anchors.centerIn: parent
-            onClosed: root.reviewing = false
-            title: qsTr("Bridge to LEZ")
-            modal: true
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-            width: hostOverlay ? Math.min(560, hostOverlay.width - 2 * Theme.spacing.xxlarge) : 560
-            readonly property real maxHeight:
-                hostOverlay ? hostOverlay.height - 2 * Theme.spacing.xxlarge : 600
-            height: Math.min(implicitHeight, maxHeight)
-
-            contentItem: Flickable {
-                implicitHeight: reviewColumn.implicitHeight
-                contentHeight: reviewColumn.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                ColumnLayout {
-                    id: reviewColumn
-                    width: parent.width
-                    spacing: Theme.spacing.small
-
-                    Repeater {
-                        model: root.lezTarget ? [
-                            [qsTr("From"), String(transferFromCombo.currentValue || "")],
-                            [qsTr("Amount"), Units.normalizeInput(transferAmountField.text) + " " + Units.SYMBOL],
-                            [qsTr("To LEZ account"), String(root.lezTarget.account_id || root.lezTarget.label || "")],
-                            [qsTr("Deposit code"), String(root.lezTarget.deposit_code || "")],
-                            [qsTr("Channel"), root.lezChannel]
-                        ] : []
-                        delegate: ColumnLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 0
-                            LogosText {
-                                text: modelData[0]
-                                font.pixelSize: Theme.typography.secondaryText
-                                color: Theme.palette.textSecondary
-                            }
-                            LogosSelectableText {
-                                Layout.fillWidth: true
-                                text: modelData[1]
-                                wrapMode: TextEdit.WrapAnywhere
-                                font.family: Theme.typography.mono
-                                font.pixelSize: Theme.typography.secondaryText
-                                color: Theme.palette.text
-                            }
-                        }
-                    }
-                    LogosText {
-                        Layout.fillWidth: true
-                        Layout.topMargin: Theme.spacing.small
-                        wrapMode: Text.WordWrap
-                        font.pixelSize: Theme.typography.secondaryText
-                        color: Theme.palette.textSecondary
-                        text: qsTr("If you don't hold a note of exactly this amount, this takes two transactions: one makes that note (change returns to the From account), the next deposits it once it's in a block. The tokens reach LEZ after the deposit is final, about 10 hours. A deposit can't be undone.")
-                    }
-                    LogosText {
-                        objectName: "bridgeStep"
-                        Layout.fillWidth: true
-                        Layout.topMargin: Theme.spacing.small
-                        visible: root.bridging && root.bridgeStep.length > 0
-                        wrapMode: Text.WordWrap
-                        font.pixelSize: Theme.typography.secondaryText
-                        font.weight: Theme.typography.weightBold
-                        color: Theme.palette.primary
-                        text: root.bridgeStep
-                    }
-                }
-            }
-
-            leftActions: [
-                LogosButton {
-                    objectName: "bridgeBack"
-                    text: qsTr("Back")
-                    onClicked: root.reviewing = false
-                }
-            ]
-            rightActions: [
-                LogosButton {
-                    objectName: "bridgeConfirm"
-                    variant: LogosButton.Variant.Primary
-                    text: qsTr("Confirm & bridge")
-                    enabled: !root.bridging && root.nodeReady
-                    onClicked: root.bridge()
-                }
-            ]
-        }
-
-        // A running bridge, in place of the dialog: you can leave and come back.
+        // A running bridge: you can leave and come back.
         LogosNotice {
             objectName: "bridgeProgress"
             Layout.fillWidth: true
-            Layout.topMargin: Theme.spacing.medium
-            shown: root.bridging
+            shown: d.bridging
             severity: LogosNotice.Info
             closable: false
-            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.job.amountLepta || ""))).arg(String(root.job.to || ""))
-            message: root.bridgeStep + "  " + qsTr("You can leave this page; keep Basecamp open until it's deposited.")
+            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(String(root.bridgeState.to || ""))
+            message: d.stepText + "  " + qsTr("You can leave this page; keep Basecamp open until it's deposited.")
         }
 
         LogosNotice {
             id: resultNotice
+            objectName: "bridgeResult"
             Layout.fillWidth: true
-            Layout.topMargin: Theme.spacing.medium
-
-            readonly property bool sent: root.resultHash.length > 0
-
-            // The hash sits in the actions row with its copy button beside it, so
-            // the notice's own message line is hidden when there is no message.
-            Binding {
-                target: resultNotice.messageItem
-                property: "visible"
-                value: resultNotice.message.length > 0
-            }
-
+            readonly property bool sent: d.step === "done"
+            shown: d.step === "done" || d.step === "failed"
             severity: sent ? LogosNotice.Success : LogosNotice.Error
-            title: sent ? qsTr("Deposit submitted. It reaches LEZ after finality (about 10 h).")
-                        : qsTr("Bridge failed")
-            message: sent ? "" : root.resultError
-            shown: sent || root.resultError.length > 0
+            title: sent ? qsTr("Deposit submitted. It reaches LEZ after finality (about 10 h).") : qsTr("Bridge failed")
+            message: sent ? String(root.bridgeState.hash || "") : String(root.bridgeState.error || "")
             closable: false
-
             actions: [
-                Row {
-                    visible: root.resultHash.length > 0
-                    spacing: Theme.spacing.small
-                    LogosSelectableText {
-                        anchors.verticalCenter: parent.verticalCenter
-                        // Room for the copy button and the notice's icon and padding.
-                        width: Math.min(implicitWidth, Math.max(0, resultNotice.width - 120))
-                        text: root.resultHash
-                        wrapMode: TextEdit.WrapAnywhere
-                        color: Theme.palette.textSecondary
-                        font.pixelSize: Theme.typography.secondaryText
-                    }
-                    LogosCopyButton {
-                        anchors.verticalCenter: parent.verticalCenter
-                        value: root.resultHash
-                    }
+                LogosCopyButton {
+                    visible: resultNotice.sent
+                    value: String(root.bridgeState.hash || "")
                 }
             ]
         }
     }
 
-    // Fills the width as well: a layout is only as wide as its widest visible child
-    // allows, and with the notice hidden the 560 form alone would cap this view.
-    Item { Layout.fillHeight: true; Layout.fillWidth: true }
-
-    component FieldLabel: LogosText {
+    Item {
+        Layout.fillHeight: true
         Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textSecondary
+    }
+
+    LogosDialog {
+        id: reviewDialog
+        objectName: "bridgeReview"
+        title: qsTr("Bridge to LEZ")
+        preferredWidth: form.maxWidth
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
+
+            Repeater {
+                model: root.target ? [[qsTr("From"), d.fromAddress], [qsTr("Amount"), d.amountText + " " + Units.SYMBOL], [qsTr("To LEZ account"), d.targetName + " (" + d.targetSource + ")"], [qsTr("Deposit code"), String(root.target.depositCode || "")], [qsTr("Channel"), root.lezChannel]] : []
+                delegate: ColumnLayout {
+                    id: reviewRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+                    LogosText {
+                        text: reviewRow.modelData[0]
+                        font.pixelSize: Theme.typography.secondaryText
+                        color: Theme.palette.textSecondary
+                    }
+                    LogosSelectableText {
+                        Layout.fillWidth: true
+                        text: reviewRow.modelData[1]
+                        wrapMode: TextEdit.WrapAnywhere
+                        font.family: Theme.typography.mono
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                }
+            }
+            LogosText {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.spacing.small
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+                text: qsTr("If you don't hold a note of exactly this amount, this takes two transactions: one makes that note (change returns to the From account), the next deposits it once it's in a block. The tokens reach LEZ after the deposit is final, about 10 hours. A deposit can't be undone.")
+            }
+        }
+
+        leftActions: [
+            LogosButton {
+                objectName: "bridgeBack"
+                text: qsTr("Back")
+                onClicked: reviewDialog.close()
+            }
+        ]
+        rightActions: [
+            LogosButton {
+                objectName: "bridgeConfirm"
+                variant: LogosButton.Variant.Primary
+                text: qsTr("Confirm & bridge")
+                // The checks again: the channel or the account can change while it's open.
+                enabled: d.canReview
+                onClicked: {
+                    root.bridgeRequested(d.fromAddress, d.amountText, String(root.target.depositCode || ""), d.targetName);
+                    reviewDialog.close();
+                }
+            }
+        ]
     }
 }

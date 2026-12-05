@@ -13,7 +13,7 @@ import Logos.BlockchainBackend 1.0
 import "controls"
 import "dialogs"
 import "views"
-import "BuildStamp.js" as BuildStamp
+import "DepositCode.js" as DepositCode
 
 Rectangle {
     id: root
@@ -28,89 +28,160 @@ Rectangle {
     // Never-connected and lost-the-connection look identical in `status`, but
     // one is a fresh launch and the other is a node whose status is now stale.
     property bool everReady: false
-    onReadyChanged: {
-        if (root.ready) root.everReady = true
-        if (root.ready) root.loadBuildFacts()
-    }
+    onReadyChanged: if (root.ready) root.everReady = true
 
-    // --- Testnet info line ---------------------------------------------------------
-    // Installed versions, read once from the backend; empty facts are simply left out.
-    property var buildFacts: ({})
-    function loadBuildFacts() {
-        if (!root.backend || typeof root.backend.buildFacts !== "function") return
-        logos.watch(root.backend.buildFacts(), function (r) {
-            const f = r && r.value && typeof r.value === "object" ? r.value : r
-            root.buildFacts = f || ({})
-        }, function () {})
-    }
-    function infoField(json, path) {
-        try {
-            let v = JSON.parse(json || "{}")
-            for (const k of path) v = v ? v[k] : undefined
-            return v === undefined || v === null ? "" : String(v)
-        } catch (e) { return "" }
-    }
-    readonly property string nodePhase: {
-        const phase = root.infoField(monitor.infoJson, ["phase"])
-        if (!root.nodeRunning) return root.backend ? "node off" : ""
-        if (phase === "Following") return "following"
-        if (phase === "InitialBlockDownload") return "catching up"
-        return phase.toLowerCase()
+    // --- Bridge to LEZ ------------------------------------------------------------
+    // Which LEZ account a deposit goes to. Another app can name the account (its
+    // deposit code), never the channel: a deposit only goes into this build's LEZ
+    // channel (lezChannelId), and a request naming another one is refused.
+    QtObject {
+        id: bridge
+
+        // {accountId, label, depositCode, source} or null; `source` is the host-attested
+        // name of the app that filled it in, or "" when the person picked the app.
+        property var target: null
+        property string note: ""
+        property string channelCheck: ""
+        property string channelCheckDetail: ""
+
+        readonly property string channel: root.backend ? String(root.backend.lezChannelId).toLowerCase() : ""
+
+        // Takes a LEZ account an app answered or sent. Returns "" when accepted, or why not.
+        function accept(data, source) {
+            const app = source.length > 0 ? source : qsTr("That app")
+            if (!data || typeof data !== "object")
+                return qsTr("%1 didn't give a LEZ account.").arg(app)
+            const named = String(data.channel_id || "").toLowerCase()
+            if (named.length > 0 && named !== bridge.channel)
+                return qsTr("%1 asked to deposit into a channel this version doesn't know. Nothing was filled in.").arg(app)
+            if (!DepositCode.isValid(data.deposit_code))
+                return qsTr("%1 gave a code that isn't a LEZ deposit code. Nothing was filled in.").arg(app)
+            bridge.note = ""
+            bridge.target = {
+                accountId: String(data.account_id || ""),
+                label: String(data.label || ""),
+                depositCode: String(data.deposit_code).trim(),
+                source: source
+            }
+            bridge.checkChannel()
+            return ""
+        }
+
+        function refuse(message) {
+            bridge.target = null
+            bridge.note = message
+        }
+
+        function choose() {
+            bridge.note = ""
+            if (typeof logos === "undefined" || !logos.request) {
+                bridge.note = qsTr("This Basecamp can't ask other apps (no intents).")
+                return
+            }
+            logos.request("lez.choose_deposit_account", {}, function (res) {
+                if (res && res.ok) {
+                    const why = bridge.accept(res.data, "")
+                    if (why.length > 0) bridge.refuse(why)
+                } else if (res && res.error === "unavailable") {
+                    bridge.note = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
+                } else if (res && res.error !== "cancelled") {
+                    bridge.note = qsTr("That app didn't return a LEZ account (%1).").arg(res ? res.error : "")
+                }
+            })
+        }
+
+        // Is this build's channel on the network the node follows? Review waits for "ok".
+        function checkChannel() {
+            bridge.channelCheck = ""
+            bridge.channelCheckDetail = ""
+            if (!root.backend || bridge.channel.length === 0) {
+                bridge.channelCheck = "error"
+                bridge.channelCheckDetail = qsTr("this version has no LEZ channel")
+                return
+            }
+            bridge.channelCheck = "checking"
+            logos.watch(root.backend.getChannelState(bridge.channel),
+                function (result) {
+                    if (result.success && result.value && String(result.value) !== "null") {
+                        bridge.channelCheck = "ok"
+                    } else if (result.success) {
+                        bridge.channelCheck = "missing"
+                    } else {
+                        bridge.channelCheck = "error"
+                        bridge.channelCheckDetail = String(result.error || "")
+                    }
+                },
+                function (error) { bridge.channelCheck = "error"; bridge.channelCheckDetail = String(error) })
+        }
+
+        function start(fromKeyHex, amount, depositCode, toLabel) {
+            if (!root.backend) return
+            logos.watch(root.backend.bridgeToLez(fromKeyHex, amount, depositCode, toLabel),
+                function (result) {
+                    if (!result.success)
+                        bridge.note = String(result.error || qsTr("The bridge didn't start."))
+                },
+                function (error) { bridge.note = String(error) })
+        }
     }
 
     // blockchain.bridge: another app (the LEZ wallet) starts a bridge into one of its
-    // accounts. Open Wallet → Bridge with that account as the recipient; the person picks
-    // the amount and confirms here, as when this app asks. A handoff (metadata.json): the
-    // answer means "you are there", not "bridged", so Basecamp leaves the person here instead
-    // of returning them to the LEZ wallet, and nothing is sent without the review.
-    function openBridge(requestId, params) {
-        if (!walletView.showBridge(params)) {
-            logos.respond(requestId, false, undefined, "invalid_params")
-            return
-        }
+    // accounts. Opens Wallet → Bridge with that account as the recipient, marked as named
+    // by that app; the person picks the amount and confirms here. A handoff (metadata.json):
+    // the answer means "you are there", not "bridged", and nothing is sent without the review.
+    // A request naming another channel or a malformed code is refused, and the page says so.
+    function openBridge(requestId, params, requesterName) {
+        const why = bridge.accept(params, requesterName)
+        if (why.length > 0) bridge.refuse(why)
+        walletView.showBridge()
         for (let i = 0; i < sectionTabs.count; ++i) {
             const tab = sectionTabs.itemAt(i)
             if (tab && tab.objectName === "tabWallet") { sectionTabs.currentIndex = i; break }
         }
-        logos.respond(requestId, true, {}, "")
+        if (why.length > 0)
+            logos.respond(requestId, false, undefined, "bad_request")
+        else
+            logos.respond(requestId, true, {}, "")
     }
 
-    // blockchain.withdraw_target: the LEZ app's LEZ → L1 bridge asks for an account to receive
-    // the withdrawal. The person picks one in a dialog; the answer is its public key. One at a
-    // time: a newer request cancels the one waiting.
+    // blockchain.receive_address: another app (the LEZ app's LEZ → L1 bridge) asks for one
+    // of this wallet's accounts. The person picks it in a dialog naming that app; the answer
+    // is {address, label}. One at a time: a newer request cancels the one waiting and
+    // reopens the dialog for itself, so an account picked for one request never answers
+    // the next.
     QtObject {
-        id: withdrawTarget
+        id: receiveAddress
         property string requestId: ""
 
-        function receive(reqId) {
+        function receive(reqId, requesterName) {
             if (requestId.length > 0)
                 logos.respond(requestId, false, undefined, "cancelled")
             requestId = reqId
-            withdrawTargetDialog.ask()
+            receiveAddressDialog.ask(reqId, requesterName)
         }
-        function finish(ok, data, error) {
-            if (requestId.length === 0) return
+        function finish(reqId, ok, data, error) {
+            if (reqId !== requestId) return
             logos.respond(requestId, ok, data, error)
             requestId = ""
         }
     }
 
-    WithdrawTargetDialog {
-        id: withdrawTargetDialog
+    ReceiveAddressDialog {
+        id: receiveAddressDialog
         accountRows: root.backend ? root.backend.accountRows : []
-        onChosen: function (publicKeyHex, label) {
-            withdrawTarget.finish(true, { public_key_hex: publicKeyHex, label: label }, "")
+        onChosen: function (reqId, address, label) {
+            receiveAddress.finish(reqId, true, { address: address, label: label }, "")
         }
-        onCancelled: withdrawTarget.finish(false, undefined, "cancelled")
+        onCancelled: function (reqId) { receiveAddress.finish(reqId, false, undefined, "cancelled") }
     }
 
     Connections {
         target: logos
         function onIntentRequested(requestId, intent, params, requesterName) {
             if (intent === "blockchain.bridge")
-                root.openBridge(requestId, params)
-            else if (intent === "blockchain.withdraw_target")
-                withdrawTarget.receive(requestId)
+                root.openBridge(requestId, params, requesterName)
+            else if (intent === "blockchain.receive_address")
+                receiveAddress.receive(requestId, requesterName)
         }
         function onViewModuleReadyChanged(moduleName, isReady) {
             if (moduleName === "blockchain_ui") {
@@ -1023,7 +1094,26 @@ Rectangle {
                     accountBalances: root.backend ? root.backend.accountBalances : ({})
                     nodeRunning: opPage.nodeRunning
                     lezChannelId: root.backend ? root.backend.lezChannelId : ""
-                    backend: root.backend
+                    noteLimits: root.backend ? root.backend.noteLimits : ({})
+                    combineState: root.backend ? root.backend.combineState : ({})
+                    bridgeTarget: bridge.target
+                    bridgeTargetNote: bridge.note
+                    channelCheck: bridge.channelCheck
+                    channelCheckDetail: bridge.channelCheckDetail
+                    bridgeState: root.backend ? root.backend.bridgeState : ({})
+
+                    onNoteLimitWanted: function(addressHex) {
+                        if (root.backend) root.backend.watchNoteLimit(addressHex)
+                    }
+                    onCombineRequested: function(addressHex) {
+                        if (!root.backend) return
+                        logos.watch(root.backend.combineNotes(addressHex), function () {}, function () {})
+                    }
+                    onChooseLezAccountRequested: bridge.choose()
+                    onChannelRecheckRequested: bridge.checkChannel()
+                    onBridgeRequested: function(fromKeyHex, amount, depositCode, toLabel) {
+                        bridge.start(fromKeyHex, amount, depositCode, toLabel)
+                    }
 
                     onRefreshAccountsRequested: if (root.backend) root.backend.refreshAccounts()
 
@@ -1196,30 +1286,25 @@ Rectangle {
             }
 
             // ---- Footer: which chain everything above belongs to ----------
-            // Testnet info line: which build, which chain, in what state. Every screenshot
-            // then carries it, and the copy button puts the full set into a bug report.
-            BuildInfoLine {
+            RowLayout {
                 id: chainFooter
-                objectName: "chainIdFooter"
+
                 Layout.fillWidth: true
-                readonly property string appVersion: String(root.buildFacts.appVersion || "")
-                readonly property string commit: BuildStamp.COMMIT
-                items: [
-                    { label: qsTr("Blockchain"), value: chainFooter.appVersion.length > 0
-                          ? chainFooter.appVersion + (chainFooter.commit.length > 0 ? " (" + chainFooter.commit + ")" : "")
-                          : chainFooter.commit },
-                    { label: qsTr("module"), value: String(root.buildFacts.moduleVersion || "") },
-                    // Basecamp's own version is in its sidebar, so only the copy carries it. Worth
-                    // showing in the line once apps run in a shell without one (Basecampium).
-                    { label: qsTr("Basecamp"), value: String(root.buildFacts.basecampVersion || ""), copyOnly: true },
-                    { label: qsTr("chain"), value: opPage.chainId },
-                    { label: "", value: root.nodePhase },
-                    { label: qsTr("tip"), value: root.infoField(monitor.infoJson, ["cryptarchia_info", "slot"]), copyOnly: true },
-                    { label: qsTr("LIB"), value: root.infoField(monitor.infoJson, ["cryptarchia_info", "lib_slot"]), copyOnly: true },
-                    { label: qsTr("peers"), value: root.backend && root.nodeRunning ? String(root.backend.peerCount) : "", copyOnly: true },
-                    { label: qsTr("build"), value: BuildStamp.SOURCE, copyOnly: true },
-                    { label: "", value: String(root.buildFacts.platform || ""), copyOnly: true }
-                ]
+                spacing: Theme.spacing.tiny
+                visible: opPage.chainId.length > 0
+
+                LogosText {
+                    objectName: "chainIdFooter"
+                    Layout.maximumWidth: root.width * 0.6
+                    text: qsTr("Chain ID: %1").arg(opPage.chainId)
+                    color: Theme.palette.textTertiary
+                    font.pixelSize: Theme.typography.secondaryText
+                    elide: Text.ElideRight
+                }
+
+                LogosCopyButton { value: opPage.chainId }
+
+                Item { Layout.fillWidth: true }
             }
         }
         }
