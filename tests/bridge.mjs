@@ -108,7 +108,7 @@ const PICK = "cd".repeat(32);
 
 async function askForAddress(app, requestId, requester) {
   await onView(app, `(function () {
-      receiveAddressDialog.accountRows = [{ address: "${PICK}", label: "Picked" }]
+      receiveAddressDialog.accountRows = [{ address: "${PICK}", name: "Picked", label: "Picked · cdcdcdcd…cdcdcd" }]
       receiveAddress.receive("${requestId}", "${requester}")
       return true
   })()`);

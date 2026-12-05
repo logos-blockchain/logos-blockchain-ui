@@ -99,7 +99,7 @@ LogosDialog {
                 let label = "";
                 for (let i = 0; i < root.accountRows.length; ++i)
                     if (root.accountRows[i].address === d.pickedAddress)
-                        label = String(root.accountRows[i].label || "");
+                        label = String(root.accountRows[i].name || root.accountRows[i].roleLabel || ""); // the name alone: the asking app shows the key itself
                 d.answered = true;
                 root.chosen(d.requestId, d.pickedAddress.toLowerCase(), label);
                 root.close();
