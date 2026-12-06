@@ -23,32 +23,91 @@ ColumnLayout {
     property bool ready: true
 
     signal combineRequested
+    signal combineUntilFitsRequested
+    signal cancelCombineRequested
 
     readonly property int maxInputs: 32
     readonly property bool limited: !!root.limit.limited
     readonly property string maxOneTxLepta: String(root.limit.maxOneTxLepta || "")
     readonly property bool overLimit: root.limited && root.amountLepta.length > 0 && Units.compareLepta(root.amountLepta, root.maxOneTxLepta) > 0
+    // Combine rounds the amount needs, from the backend's simulation on this account's notes
+    // (limit.limitsByRound): 0 fits now, -1 can't fit even with every note merged.
+    readonly property int roundsNeeded: {
+        const plan = root.limit.limitsByRound || [];
+        if (root.amountLepta.length === 0 || plan.length === 0)
+            return 0;
+        for (let k = 0; k < plan.length; ++k)
+            if (Units.compareLepta(String(plan[k]), root.amountLepta) >= 0)
+                return k;
+        return -1;
+    }
+    readonly property string mostEverLepta: {
+        const plan = root.limit.limitsByRound || [];
+        return plan.length > 0 ? String(plan[plan.length - 1]) : "";
+    }
 
     QtObject {
         id: d
         readonly property bool combining: !!root.combine.active
+        readonly property bool until: !!root.combine.until
+        readonly property int round: Number(root.combine.round || 0)
+        readonly property int rounds: Number(root.combine.rounds || 0)
+        // Elapsed time of "Combine until it fits", ticking while it runs.
+        property double now: Date.now()
+        readonly property string elapsed: {
+            const started = Number(root.combine.startedAtMs || 0);
+            if (!started)
+                return "";
+            const s = Math.max(0, Math.floor((d.now - started) / 1000));
+            return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+        }
+        readonly property string moved: {
+            const before = String(root.combine.limitBeforeLepta || "");
+            const after = String(root.combine.limitAfterLepta || "");
+            return before.length > 0 && after.length > 0 ? qsTr("Up from %1 to %2 TestToken.").arg(Units.format(before)).arg(Units.format(after)) : "";
+        }
         readonly property string message: {
+            if (d.combining) {
+                if (!d.until)
+                    return qsTr("Combining %1 notes into one; waiting for a block…").arg(root.maxInputs);
+                return root.combine.cancelRequested ? qsTr("Combining %1 of %2… %3. Stopping after this round.").arg(d.round).arg(d.rounds).arg(d.elapsed) : qsTr("Combining %1 of %2… %3. Each round waits for a block.").arg(d.round).arg(d.rounds).arg(d.elapsed);
+            }
             switch (String(root.combine.outcome || "")) {
             case "combined":
-                return root.limited ? qsTr("Combined. %1 notes left; combine again to send more at once.").arg(root.limit.noteCount) : qsTr("Combined. The whole balance fits in one transfer now.");
+                return root.limited ? d.moved + " " + qsTr("%1 notes left.").arg(root.limit.noteCount) : qsTr("Combined. The whole balance fits in one transfer now.");
             case "fits":
-                return qsTr("The whole balance fits in one transfer now.");
+                return d.until ? qsTr("Done in %1 rounds (%2): one transfer can carry the amount now.").arg(d.round).arg(d.elapsed) : qsTr("It fits in one transfer now.");
+            case "cancelled":
+                return qsTr("Stopped after round %1 of %2, as asked. %3").arg(d.round).arg(d.rounds).arg(d.moved);
+            case "cantfit":
+                return qsTr("Even with every note merged, one transfer can carry at most %1 TestToken.").arg(Units.format(root.mostEverLepta));
             case "timeout":
-                return qsTr("The combining transfer hasn't reached a block after 10 minutes. Nothing is lost; try again later.");
+                return d.until ? qsTr("Stopped: round %1's transfer hasn't reached a block after 10 minutes. Nothing is lost; try again later.").arg(d.round) : qsTr("The combining transfer hasn't reached a block after 10 minutes. Nothing is lost; try again later.");
             case "error":
-                return qsTr("Couldn't combine: %1").arg(String(root.combine.error || ""));
+                return d.until ? qsTr("Stopped at round %1: %2").arg(d.round).arg(String(root.combine.error || "")) : qsTr("Couldn't combine: %1").arg(String(root.combine.error || ""));
             }
-            return d.combining ? qsTr("Combining %1 notes into one; waiting for a block…").arg(root.maxInputs) : "";
+            return "";
+        }
+        // What the amount entered still needs, shown while it doesn't fit and nothing runs.
+        readonly property string plan: {
+            if (d.combining || !root.overLimit)
+                return "";
+            if (root.roundsNeeded < 0)
+                return qsTr("Even with every note merged, one transfer can carry at most %1 TestToken.").arg(Units.format(root.mostEverLepta));
+            return root.roundsNeeded === 1 ? qsTr("1 round of Combine makes this amount fit.") : qsTr("%1 rounds of Combine make this amount fit.").arg(root.roundsNeeded);
         }
     }
 
+    Timer {
+        interval: 1000
+        repeat: true
+        running: d.combining && d.until
+        triggeredOnStart: true
+        onTriggered: d.now = Date.now()
+    }
+
     spacing: Theme.spacing.tiny
-    visible: root.limited || d.message.length > 0
+    visible: root.limited || d.message.length > 0 || d.plan.length > 0
 
     LogosText {
         objectName: "noteLimitLine"
@@ -67,17 +126,42 @@ ColumnLayout {
         spacing: Theme.spacing.small
         LogosButton {
             objectName: "noteLimitCombine"
-            text: d.combining ? qsTr("Combining…") : qsTr("Combine notes")
+            text: d.combining && !d.until ? qsTr("Combining…") : qsTr("Combine notes")
             enabled: root.ready && !d.combining
             onClicked: root.combineRequested()
         }
+        LogosButton {
+            objectName: "noteLimitCombineUntil"
+            visible: (root.overLimit && root.roundsNeeded > 1) || d.until && d.combining
+            text: d.combining && d.until ? qsTr("Combining %1 of %2…").arg(d.round).arg(d.rounds) : qsTr("Combine until it fits")
+            enabled: root.ready && !d.combining
+            onClicked: root.combineUntilFitsRequested()
+        }
+        LogosButton {
+            objectName: "noteLimitCancel"
+            visible: d.combining && d.until
+            text: qsTr("Stop after this round")
+            enabled: !root.combine.cancelRequested
+            onClicked: root.cancelCombineRequested()
+        }
         LogosText {
             Layout.fillWidth: true
+            visible: !d.combining
             wrapMode: Text.WordWrap
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textTertiary
             text: qsTr("Merges the %1 largest notes into one, sent to this same account.").arg(root.maxInputs)
         }
+    }
+
+    LogosText {
+        objectName: "noteLimitPlan"
+        Layout.fillWidth: true
+        visible: d.plan.length > 0
+        wrapMode: Text.WordWrap
+        font.pixelSize: Theme.typography.secondaryText
+        color: Theme.palette.textSecondary
+        text: d.plan
     }
 
     LogosText {

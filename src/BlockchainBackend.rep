@@ -229,13 +229,22 @@ class BlockchainBackend
     // How much one transfer can carry from an account: a transfer spends at most 32 notes
     // (MAX_ZK_SIGNING_KEYS). noteLimits maps a watched address to
     // {noteCount, maxOneTxLepta, limited}; it is re-read when that account's balance moves.
+    // noteLimits[address].limitsByRound lists that limit now and after each further combine
+    // round, simulated on the account's notes (CombinePlan.h), so a view can tell exactly how
+    // many rounds an amount needs.
     // combineNotes merges the 32 largest notes with a transfer to the same account and
-    // waits for its block; combineState reports it:
-    // {address, active, outcome: combined|fits|timeout|error, noteCount, error}.
+    // waits for its block. combineUntilFits repeats that, one block per round, until one
+    // transfer can carry amountLepta; cancelCombine stops it after the current round. Any
+    // round's error or timeout stops it too. combineState reports both:
+    // {address, active, outcome: combined|fits|cancelled|cantfit|timeout|error, noteCount,
+    //  error, limitBeforeLepta, limitAfterLepta, until, round, rounds, targetLepta,
+    //  startedAtMs, cancelRequested}.
     PROP(QVariantMap noteLimits READONLY)
     PROP(QVariantMap combineState READONLY)
     SLOT(void watchNoteLimit(QString addressHex))
     SLOT(QVariantMap combineNotes(QString addressHex))
+    SLOT(QVariantMap combineUntilFits(QString addressHex, QString amountLepta))
+    SLOT(void cancelCombine())
     SLOT(QVariantMap channelDepositWithNotes(QString channelIdHex, QStringList inputNoteIdHexes, QString metadataBase58, QString changePublicKeyHex, QStringList fundingPublicKeyHexes, QString maxTxFee, QString optionalTipHex))
     // A stop the user asked for was refused. Deliberately a signal, not a state:
     // the node is still running and still catching up, so the status must keep

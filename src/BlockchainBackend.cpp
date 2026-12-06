@@ -33,6 +33,7 @@
 #include <QStorageInfo>
 #include <QThread>
 #include <QTimer>
+#include "CombinePlan.h"
 #include <QUrl>
 #include <QVariant>
 
@@ -4118,11 +4119,19 @@ void BlockchainBackend::updateNoteLimit(const QString& addressHex)
         top += values.at(i);
     const quint64 maxOneTx = top > kFeeMarginLepta ? top - kFeeMarginLepta : 0;
 
+    // The limit now and after each further combine round, simulated on these notes.
+    QStringList byRound;
+    for (const std::uint64_t v : combine_plan::limitsByRound(
+             std::vector<std::uint64_t>(values.cbegin(), values.cend()), kFeeMarginLepta,
+             kMaxTransferInputs))
+        byRound.append(QString::number(v));
+
     QVariantMap limits = noteLimits();
     limits.insert(addressHex, QVariantMap{
         {QStringLiteral("noteCount"), int(values.size())},
         {QStringLiteral("maxOneTxLepta"), QString::number(maxOneTx)},
         {QStringLiteral("limited"), values.size() > kMaxTransferInputs},
+        {QStringLiteral("limitsByRound"), byRound},
     });
     setNoteLimits(limits);
 }
@@ -4158,42 +4167,138 @@ QVariantMap BlockchainBackend::combineNotes(QString addressHex)
     if (!m_blockchainClient)
         return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
     const QString address = normalizeHex(addressHex);
-    if (!m_combineAddress.isEmpty())
+    if (!m_combineAddress.isEmpty() || m_untilActive)
         return result::toVariantMap(result::err(tr("Already combining notes.")));
+    m_untilActive = false;
+    const QString error = startCombineRound(address);
+    if (!error.isEmpty() && error != QStringLiteral("fits"))
+        return result::toVariantMap(result::err(error));
+    return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
+}
 
+// Combine round after round until one transfer can carry amountLepta. The loop is driven
+// from checkCombined (each round's block) and stops on fits, cancel, can't-fit, or any
+// round's error or timeout (combine_plan::afterRound).
+QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amountLepta)
+{
+    if (!m_blockchainClient)
+        return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
+    const QString address = normalizeHex(addressHex);
+    if (!m_combineAddress.isEmpty() || m_untilActive)
+        return result::toVariantMap(result::err(tr("Already combining notes.")));
+    bool ok = false;
+    const quint64 target = amountLepta.toULongLong(&ok);
+    if (!ok || target == 0)
+        return result::toVariantMap(result::err(tr("Enter an amount first.")));
+
+    m_watchedNoteLimits.insert(address);
+    updateNoteLimit(address);
+    std::vector<std::uint64_t> plan;
+    for (const QVariant& v : noteLimits().value(address).toMap()
+                                 .value(QStringLiteral("limitsByRound")).toList())
+        plan.push_back(v.toString().toULongLong());
+    const int rounds = combine_plan::roundsToFit(plan, target);
+    m_combineLimitBefore = noteLimits().value(address).toMap()
+                               .value(QStringLiteral("maxOneTxLepta")).toString();
+    if (rounds < 0) {
+        finishCombine(address, QStringLiteral("cantfit"));
+        return result::toVariantMap(result::err(tr("Even with every note merged, one transfer can't carry that much.")));
+    }
+    if (rounds == 0) {
+        finishCombine(address, QStringLiteral("fits"));
+        return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
+    }
+    m_untilActive = true;
+    m_untilCancel = false;
+    m_untilTarget = target;
+    m_untilRound = 1;
+    m_untilRounds = rounds;
+    m_untilStartedAtMs = QDateTime::currentMSecsSinceEpoch();
+    const QString error = startCombineRound(address);
+    if (!error.isEmpty()) {
+        finishCombine(address, QStringLiteral("error"), error);
+        return result::toVariantMap(result::err(error));
+    }
+    return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
+}
+
+void BlockchainBackend::cancelCombine()
+{
+    if (!m_untilActive)
+        return;
+    m_untilCancel = true; // honoured when the round in flight reaches its block
+    publishCombineRunning(m_combineAddress);
+}
+
+void BlockchainBackend::publishCombineRunning(const QString& address)
+{
+    QVariantMap state{{QStringLiteral("address"), address},
+                      {QStringLiteral("active"), true},
+                      {QStringLiteral("limitBeforeLepta"), m_combineLimitBefore}};
+    if (m_untilActive) {
+        state.insert(QStringLiteral("until"), true);
+        state.insert(QStringLiteral("round"), m_untilRound);
+        state.insert(QStringLiteral("rounds"), m_untilRounds);
+        state.insert(QStringLiteral("targetLepta"), QString::number(m_untilTarget));
+        state.insert(QStringLiteral("startedAtMs"), m_untilStartedAtMs);
+        state.insert(QStringLiteral("cancelRequested"), m_untilCancel);
+    }
+    setCombineState(state);
+}
+
+void BlockchainBackend::finishCombine(const QString& address, const QString& outcome,
+                                      const QString& error)
+{
+    m_combineAddress.clear();
+    if (m_combineTimer)
+        m_combineTimer->stop();
+    const QVariantMap limit = noteLimits().value(address).toMap();
+    QVariantMap state{{QStringLiteral("address"), address},
+                      {QStringLiteral("active"), false},
+                      {QStringLiteral("outcome"), outcome},
+                      {QStringLiteral("noteCount"), limit.value(QStringLiteral("noteCount"))},
+                      {QStringLiteral("error"), error},
+                      {QStringLiteral("limitBeforeLepta"), m_combineLimitBefore},
+                      {QStringLiteral("limitAfterLepta"), limit.value(QStringLiteral("maxOneTxLepta"))}};
+    if (m_untilActive) {
+        state.insert(QStringLiteral("until"), true);
+        state.insert(QStringLiteral("round"), m_untilRound);
+        state.insert(QStringLiteral("rounds"), m_untilRounds);
+        state.insert(QStringLiteral("targetLepta"), QString::number(m_untilTarget));
+        state.insert(QStringLiteral("startedAtMs"), m_untilStartedAtMs);
+    }
+    m_untilActive = false;
+    m_untilCancel = false;
+    setCombineState(state);
+}
+
+QString BlockchainBackend::startCombineRound(const QString& address)
+{
     // Sized from the notes as they are now: a stale list can still hold notes that a
     // bridge or send has since spent, and the wallet would then reach for hundreds of
     // tiny notes to make up the difference.
     m_watchedNoteLimits.insert(address);
     updateNoteLimit(address);
     const QVariantMap limit = noteLimits().value(address).toMap();
-    auto finish = [this, address](const QString& outcome, const QString& error = {}) {
-        m_combineAddress.clear();
-        if (m_combineTimer)
-            m_combineTimer->stop();
-        setCombineState({{QStringLiteral("address"), address},
-                         {QStringLiteral("active"), false},
-                         {QStringLiteral("outcome"), outcome},
-                         {QStringLiteral("noteCount"),
-                          noteLimits().value(address).toMap().value(QStringLiteral("noteCount"))},
-                         {QStringLiteral("error"), error}});
-    };
+    m_combineLimitBefore = limit.value(QStringLiteral("maxOneTxLepta")).toString();
     if (!limit.value(QStringLiteral("limited")).toBool()) {
-        finish(QStringLiteral("fits"));
-        return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
+        finishCombine(address, QStringLiteral("fits"));
+        return QStringLiteral("fits");
     }
 
     const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
         BLOCKCHAIN_MODULE_NAME, "wallet_transfer_funds", address, QStringList{address}, address,
-        limit.value(QStringLiteral("maxOneTxLepta")).toString(), QString()));
+        m_combineLimitBefore, QString()));
     if (!r.success) {
-        finish(QStringLiteral("error"), r.error.toString());
-        return result::toVariantMap(r);
+        const QString error = r.error.toString().isEmpty() ? tr("The combining transfer failed.")
+                                                           : r.error.toString();
+        finishCombine(address, QStringLiteral("error"), error);
+        return error;
     }
     m_combineAddress = address;
     m_combineCountBefore = limit.value(QStringLiteral("noteCount")).toInt();
     m_combinePolls = 0;
-    setCombineState({{QStringLiteral("address"), address}, {QStringLiteral("active"), true}});
+    publishCombineRunning(address);
     if (!m_combineTimer) {
         m_combineTimer = new QTimer(this);
         m_combineTimer->setInterval(10000);
@@ -4201,36 +4306,47 @@ QVariantMap BlockchainBackend::combineNotes(QString addressHex)
             if (m_combineAddress.isEmpty())
                 return;
             updateNoteLimit(m_combineAddress);
-            if (!checkCombined() && ++m_combinePolls >= kMaxBlockPolls) {
-                const QString address = m_combineAddress;
-                m_combineAddress.clear();
-                m_combineTimer->stop();
-                setCombineState({{QStringLiteral("address"), address},
-                                 {QStringLiteral("active"), false},
-                                 {QStringLiteral("outcome"), QStringLiteral("timeout")}});
-            }
+            if (!checkCombined() && ++m_combinePolls >= kMaxBlockPolls)
+                finishCombine(m_combineAddress, QStringLiteral("timeout")); // stops a loop too
         });
     }
     m_combineTimer->start();
-    return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
+    return {};
 }
 
 // True once the combining transfer is in a block: the note count has dropped by about
-// the notes it folded in.
+// the notes it folded in. In "until it fits" mode this decides the next round.
 bool BlockchainBackend::checkCombined()
 {
     const QString address = m_combineAddress;
     if (address.isEmpty())
         return false;
-    const int count = noteLimits().value(address).toMap().value(QStringLiteral("noteCount")).toInt();
+    const QVariantMap limit = noteLimits().value(address).toMap();
+    const int count = limit.value(QStringLiteral("noteCount")).toInt();
     if (count > m_combineCountBefore - kMaxTransferInputs + kCombineSlack)
         return false;
     m_combineAddress.clear();
     m_combineTimer->stop();
-    setCombineState({{QStringLiteral("address"), address},
-                     {QStringLiteral("active"), false},
-                     {QStringLiteral("outcome"), QStringLiteral("combined")},
-                     {QStringLiteral("noteCount"), count}});
+    if (!m_untilActive) {
+        finishCombine(address, QStringLiteral("combined"));
+        return true;
+    }
+    std::vector<std::uint64_t> plan;
+    for (const QVariant& v : limit.value(QStringLiteral("limitsByRound")).toList())
+        plan.push_back(v.toString().toULongLong());
+    const int left = combine_plan::roundsToFit(plan, m_untilTarget);
+    const auto decision = combine_plan::afterRound(
+        "combined", m_untilCancel, limit.value(QStringLiteral("maxOneTxLepta")).toString().toULongLong(),
+        m_untilTarget, left);
+    if (!decision.next) {
+        finishCombine(address, QString::fromStdString(decision.outcome));
+        return true;
+    }
+    ++m_untilRound;
+    m_untilRounds = m_untilRound - 1 + left; // re-planned from the notes as they are now
+    const QString error = startCombineRound(address);
+    if (!error.isEmpty() && error != QStringLiteral("fits"))
+        return true; // startCombineRound already stopped the loop with the error
     return true;
 }
 

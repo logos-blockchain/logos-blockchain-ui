@@ -120,6 +120,8 @@ public slots:
                             QString toLabel) override;
     void watchNoteLimit(QString addressHex) override;
     QVariantMap combineNotes(QString addressHex) override;
+    QVariantMap combineUntilFits(QString addressHex, QString amountLepta) override;
+    void cancelCombine() override;
     QVariantMap powStartMining() override;
     QVariantMap powStopMining() override;
     QVariantMap powClaimableRewards() override;
@@ -354,6 +356,19 @@ private:
     int m_combineCountBefore = 0;
     int m_combinePolls = 0;
     QTimer* m_combineTimer = nullptr;
+    QString m_combineLimitBefore;    // the one-transfer limit when the round started
+    // "Combine until it fits": rounds run back to back until one transfer carries the target.
+    bool m_untilActive = false;
+    bool m_untilCancel = false;
+    quint64 m_untilTarget = 0;
+    int m_untilRound = 0;
+    int m_untilRounds = 0;
+    qint64 m_untilStartedAtMs = 0;
+    // Sends one combining transfer for `address` and starts waiting for its block.
+    // Returns "" when the transfer was sent, else why it was not.
+    QString startCombineRound(const QString& address);
+    void finishCombine(const QString& address, const QString& outcome, const QString& error = {});
+    void publishCombineRunning(const QString& address);
     // The account's notes as {id, value} or nullopt when they couldn't be read.
     std::optional<QList<QPair<QString, quint64>>> readNotes(const QString& addressHex,
                                                              QString* error = nullptr);

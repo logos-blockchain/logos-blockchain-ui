@@ -36,6 +36,8 @@ ColumnLayout {
     signal copyToClipboard(string text)
     signal noteLimitWanted(string addressHex)
     signal combineRequested(string addressHex)
+    signal combineUntilFitsRequested(string addressHex, string amountLepta)
+    signal cancelCombineRequested()
 
     property string resultHash: ""
     property string resultError: ""
@@ -232,6 +234,8 @@ ColumnLayout {
             amountLepta: d.amountLepta
             ready: d.nodeReady
             onCombineRequested: root.combineRequested(d.fromAddress)
+            onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         LogosButton {

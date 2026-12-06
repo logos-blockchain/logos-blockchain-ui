@@ -49,6 +49,8 @@ ColumnLayout {
     signal bridgeRequested(string fromKeyHex, string amount, string depositCode, string toLabel)
     signal noteLimitWanted(string addressHex)
     signal combineRequested(string addressHex)
+    signal combineUntilFitsRequested(string addressHex, string amountLepta)
+    signal cancelCombineRequested()
 
     QtObject {
         id: d
@@ -220,6 +222,8 @@ ColumnLayout {
             amountLepta: d.amountLepta
             ready: d.nodeReady
             onCombineRequested: root.combineRequested(d.fromAddress)
+            onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         LogosButton {

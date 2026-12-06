@@ -24,6 +24,7 @@ logos_module(
         src/ClaimLedger.cpp
         src/ClaimsModel.h
         src/ClaimsModel.cpp
+        src/CombinePlan.h
     INCLUDE_DIRS
         src
     # TODO(logos-co/logos-liblogos#219): only for the node module's CPU and
