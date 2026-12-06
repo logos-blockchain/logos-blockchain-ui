@@ -4214,6 +4214,7 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
     m_untilRound = 1;
     m_untilRounds = rounds;
     m_untilStartedAtMs = QDateTime::currentMSecsSinceEpoch();
+    m_untilLimitStart = m_combineLimitBefore;
     const QString error = startCombineRound(address);
     if (!error.isEmpty()) {
         finishCombine(address, QStringLiteral("error"), error);
@@ -4234,7 +4235,8 @@ void BlockchainBackend::publishCombineRunning(const QString& address)
 {
     QVariantMap state{{QStringLiteral("address"), address},
                       {QStringLiteral("active"), true},
-                      {QStringLiteral("limitBeforeLepta"), m_combineLimitBefore}};
+                      {QStringLiteral("limitBeforeLepta"),
+                       m_untilActive ? m_untilLimitStart : m_combineLimitBefore}};
     if (m_untilActive) {
         state.insert(QStringLiteral("until"), true);
         state.insert(QStringLiteral("round"), m_untilRound);
@@ -4258,7 +4260,8 @@ void BlockchainBackend::finishCombine(const QString& address, const QString& out
                       {QStringLiteral("outcome"), outcome},
                       {QStringLiteral("noteCount"), limit.value(QStringLiteral("noteCount"))},
                       {QStringLiteral("error"), error},
-                      {QStringLiteral("limitBeforeLepta"), m_combineLimitBefore},
+                      {QStringLiteral("limitBeforeLepta"),
+                       m_untilActive ? m_untilLimitStart : m_combineLimitBefore},
                       {QStringLiteral("limitAfterLepta"), limit.value(QStringLiteral("maxOneTxLepta"))}};
     if (m_untilActive) {
         state.insert(QStringLiteral("until"), true);
