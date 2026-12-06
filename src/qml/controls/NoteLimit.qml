@@ -64,7 +64,7 @@ ColumnLayout {
         readonly property string moved: {
             const before = String(root.combine.limitBeforeLepta || "");
             const after = String(root.combine.limitAfterLepta || "");
-            return before.length > 0 && after.length > 0 ? qsTr("Up from %1 to %2 TestToken.").arg(Units.format(before)).arg(Units.format(after)) : "";
+            return before.length > 0 && after.length > 0 ? qsTr("Up from %1 to %2.").arg(Units.format(before)).arg(Units.format(after)) : "";
         }
         readonly property string message: {
             if (d.combining) {
@@ -80,7 +80,7 @@ ColumnLayout {
             case "cancelled":
                 return qsTr("Stopped after round %1 of %2, as asked. %3").arg(d.round).arg(d.rounds).arg(d.moved);
             case "cantfit":
-                return qsTr("Even with every note merged, one transfer can carry at most %1 TestToken.").arg(Units.format(root.mostEverLepta));
+                return qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
             case "timeout":
                 return d.until ? qsTr("Stopped: round %1's transfer hasn't reached a block after 10 minutes. Nothing is lost; try again later.").arg(d.round) : qsTr("The combining transfer hasn't reached a block after 10 minutes. Nothing is lost; try again later.");
             case "error":
@@ -93,7 +93,7 @@ ColumnLayout {
             if (d.combining || !root.overLimit)
                 return "";
             if (root.roundsNeeded < 0)
-                return qsTr("Even with every note merged, one transfer can carry at most %1 TestToken.").arg(Units.format(root.mostEverLepta));
+                return qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
             return root.roundsNeeded === 1 ? qsTr("1 round of Combine makes this amount fit.") : qsTr("%1 rounds of Combine make this amount fit.").arg(root.roundsNeeded);
         }
     }
