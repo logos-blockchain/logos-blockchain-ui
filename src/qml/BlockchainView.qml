@@ -13,7 +13,6 @@ import Logos.BlockchainBackend 1.0
 import "controls"
 import "dialogs"
 import "views"
-import "DepositCode.js" as DepositCode
 
 Rectangle {
     id: root
@@ -31,40 +30,46 @@ Rectangle {
     onReadyChanged: if (root.ready) root.everReady = true
 
     // --- Bridge to LEZ ------------------------------------------------------------
-    // Which LEZ account a deposit goes to. Another app can name the account (its
-    // deposit code), never the channel: a deposit only goes into this build's LEZ
-    // channel (lezChannelId), and a request naming another one is refused.
+    // Which LEZ account a deposit goes to. Another app names the account (its deposit code),
+    // never the channel: a deposit only goes into this build's LEZ channel (lezChannelId). The
+    // backend asks for it and answers other apps through intents_module, and checks every
+    // account it is given (a request naming another channel or a malformed code is refused);
+    // this only shows what it got.
     QtObject {
         id: bridge
 
-        // {accountId, label, depositCode, source} or null; `source` is the host-attested
-        // name of the app that filled it in, or "" when the person picked the app.
+        // {accountId, label, depositCode, source} or null; `source` is the asking app's name
+        // (blockchain.bridge), or "" when the person picked the app (lez.choose_deposit_account).
         property var target: null
         property string note: ""
         property string channelCheck: ""
         property string channelCheckDetail: ""
+        // The lez.choose_deposit_account outcome last shown (backend.lezAccountAsk.n), and
+        // whether this view was connected to the backend before.
+        property int askShown: 0
+        property bool connectedBefore: false
 
         readonly property string channel: root.backend ? String(root.backend.lezChannelId).toLowerCase() : ""
 
-        // Takes a LEZ account an app answered or sent. Returns "" when accepted, or why not.
-        function accept(data, source) {
+        // Why an account an app gave was refused, in words; `source` as in target.
+        function refusalText(why, source) {
             const app = source.length > 0 ? source : qsTr("That app")
-            if (!data || typeof data !== "object")
-                return qsTr("%1 didn't give a LEZ account.").arg(app)
-            const named = String(data.channel_id || "").toLowerCase()
-            if (named.length > 0 && named !== bridge.channel)
+            if (why === "unknown_channel")
                 return qsTr("%1 asked to deposit into a channel this version doesn't know. Nothing was filled in.").arg(app)
-            if (!DepositCode.isValid(data.deposit_code))
+            if (why === "bad_deposit_code")
                 return qsTr("%1 gave a code that isn't a LEZ deposit code. Nothing was filled in.").arg(app)
+            return qsTr("%1 didn't give a LEZ account.").arg(app)
+        }
+
+        function accept(account) {
             bridge.note = ""
             bridge.target = {
-                accountId: String(data.account_id || ""),
-                label: String(data.label || ""),
-                depositCode: String(data.deposit_code).trim(),
-                source: source
+                accountId: String(account.accountId || ""),
+                label: String(account.label || ""),
+                depositCode: String(account.depositCode || ""),
+                source: String(account.source || "")
             }
             bridge.checkChannel()
-            return ""
         }
 
         function refuse(message) {
@@ -74,20 +79,38 @@ Rectangle {
 
         function choose() {
             bridge.note = ""
-            if (typeof logos === "undefined" || !logos.request) {
-                bridge.note = qsTr("This Basecamp can't ask other apps (no intents).")
-                return
+            if (root.backend) root.backend.askLezDepositAccount()
+        }
+
+        // The ask's outcome the backend holds as the view is connected. One from before this view
+        // isn't shown; one that settled while the view wasn't connected is. A backend that came
+        // back counts its asks from 1 again.
+        function showHeldAsk(ask) {
+            const n = Number(ask.n || 0)
+            if (bridge.connectedBefore && n >= bridge.askShown)
+                bridge.showAsk(ask)
+            else
+                bridge.askShown = n - (ask.state === "asking" ? 1 : 0)
+            bridge.connectedBefore = true
+        }
+
+        // The ask's outcome, once per ask: `ask` is backend.lezAccountAsk.
+        function showAsk(ask) {
+            const n = Number(ask.n || 0)
+            const state = String(ask.state || "")
+            if (n <= bridge.askShown || state === "" || state === "asking") return
+            bridge.askShown = n
+            if (state === "ok") {
+                bridge.accept(ask.target || ({}))
+            } else if (state === "refused") {
+                bridge.refuse(bridge.refusalText(String(ask.refused || ""), ""))
+            } else if (ask.error === "unavailable") {
+                bridge.note = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
+            } else if (ask.error === "unreachable") {
+                bridge.note = qsTr("Couldn't ask the other apps: Basecamp didn't answer. Try again.")
+            } else if (ask.error !== "cancelled") {
+                bridge.note = qsTr("That app didn't return a LEZ account (%1).").arg(String(ask.error || ""))
             }
-            logos.request("lez.choose_deposit_account", {}, function (res) {
-                if (res && res.ok) {
-                    const why = bridge.accept(res.data, "")
-                    if (why.length > 0) bridge.refuse(why)
-                } else if (res && res.error === "unavailable") {
-                    bridge.note = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
-                } else if (res && res.error !== "cancelled") {
-                    bridge.note = qsTr("That app didn't return a LEZ account (%1).").arg(res ? res.error : "")
-                }
-            })
         }
 
         // Is this build's channel on the network the node follows? Review waits for "ok".
@@ -125,70 +148,76 @@ Rectangle {
         }
     }
 
-    // blockchain.bridge: another app (the LEZ wallet) starts a bridge into one of its
-    // accounts. Opens Wallet → Bridge with that account as the recipient, marked as named
-    // by that app; the person picks the amount and confirms here. A handoff (metadata.json):
-    // the answer means "you are there", not "bridged", and nothing is sent without the review.
-    // A request naming another channel or a malformed code is refused, and the page says so.
-    function openBridge(requestId, params, requesterName) {
-        const why = bridge.accept(params, requesterName)
-        if (why.length > 0) bridge.refuse(why)
+    // blockchain.bridge: another app (the LEZ app) starts a bridge into one of its accounts. The
+    // backend answered it on arrival; this opens Wallet → Bridge with that account as the
+    // recipient, marked as named by that app, or says why nothing was filled in. The person
+    // picks the amount and confirms here: nothing is sent without the review.
+    function showBridgeHandOff() {
+        const handOff = root.backend ? root.backend.bridgeHandOff : null
+        if (!handOff || handOff.n === undefined) return
+        if (String(handOff.refused || "").length > 0)
+            bridge.refuse(bridge.refusalText(String(handOff.refused), String(handOff.source || "")))
+        else
+            bridge.accept(handOff)
         walletView.showBridge()
         for (let i = 0; i < sectionTabs.count; ++i) {
             const tab = sectionTabs.itemAt(i)
             if (tab && tab.objectName === "tabWallet") { sectionTabs.currentIndex = i; break }
         }
-        if (why.length > 0)
-            logos.respond(requestId, false, undefined, "bad_request")
-        else
-            logos.respond(requestId, true, {}, "")
+        root.backend.takeBridgeHandOff(handOff.n)
     }
 
-    // blockchain.receive_address: another app (the LEZ app's LEZ → L1 bridge) asks for one
-    // of this wallet's accounts. The person picks it in a dialog naming that app; the answer
-    // is {address, label}. One at a time: a newer request cancels the one waiting and
-    // reopens the dialog for itself, so an account picked for one request never answers
-    // the next.
-    QtObject {
-        id: receiveAddress
-        property string requestId: ""
-
-        function receive(reqId, requesterName) {
-            if (requestId.length > 0)
-                logos.respond(requestId, false, undefined, "cancelled")
-            requestId = reqId
-            receiveAddressDialog.ask(reqId, requesterName)
+    // blockchain.receive_address: another app (the LEZ app's LEZ → L1 bridge) asks for one of
+    // this wallet's accounts. The backend holds the request, one at a time (a newer one cancels
+    // the one waiting); the person picks the account in a dialog naming that app, and the backend
+    // answers {address, label}. The dialog follows the backend's request: it opens for a new one
+    // and closes once it is answered or gone.
+    function showReceiveAddress() {
+        const request = root.backend ? root.backend.receiveAddressRequest : null
+        const id = request ? String(request.request || "") : ""
+        if (id.length > 0) {
+            if (!receiveAddressDialog.opened || receiveAddressDialog.requestId !== id)
+                receiveAddressDialog.ask(id, String(request.requester || ""))
         }
-        function finish(reqId, ok, data, error) {
-            if (reqId !== requestId) return
-            logos.respond(requestId, ok, data, error)
-            requestId = ""
-        }
+        else if (receiveAddressDialog.opened)
+            receiveAddressDialog.dismiss()
     }
 
     ReceiveAddressDialog {
         id: receiveAddressDialog
         accountRows: root.backend ? root.backend.accountRows : []
-        onChosen: function (reqId, address, label) {
-            receiveAddress.finish(reqId, true, { address: address, label: label }, "")
+        onChosen: function (reqId, address) {
+            if (root.backend) root.backend.answerReceiveAddress(reqId, address)
         }
-        onCancelled: function (reqId) { receiveAddress.finish(reqId, false, undefined, "cancelled") }
+        onCancelled: function (reqId) { if (root.backend) root.backend.declineReceiveAddress(reqId) }
+    }
+
+    Connections {
+        target: root.backend
+        enabled: root.backend !== null
+        ignoreUnknownSignals: true
+        function onBridgeHandOffChanged() { if (root.ready) root.showBridgeHandOff() }
+        function onReceiveAddressRequestChanged() { if (root.ready) root.showReceiveAddress() }
+        function onLezAccountAskChanged() { if (root.ready) bridge.showAsk(root.backend.lezAccountAsk) }
+    }
+
+    // What the backend held before the view was connected: a hand-off and a request waiting
+    // are shown, and an ask's outcome as showHeldAsk says.
+    function showIntentsHeld() {
+        bridge.showHeldAsk(root.backend.lezAccountAsk || ({}))
+        root.showBridgeHandOff()
+        root.showReceiveAddress()
     }
 
     Connections {
         target: logos
-        function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent === "blockchain.bridge")
-                root.openBridge(requestId, params, requesterName)
-            else if (intent === "blockchain.receive_address")
-                receiveAddress.receive(requestId, requesterName)
-        }
         function onViewModuleReadyChanged(moduleName, isReady) {
             if (moduleName === "blockchain_ui") {
                 root.ready = isReady && root.backend !== null
                 if (root.ready) {
                     root.refreshPeerId()
                     _d.captureConfigBaseline()
+                    root.showIntentsHeld()
                 }
             }
         }
@@ -201,6 +230,7 @@ Rectangle {
         if (root.ready) {
             root.refreshPeerId()
             _d.captureConfigBaseline()
+            root.showIntentsHeld()
         }
         if (root.needsSetup)
             root.openSetup()

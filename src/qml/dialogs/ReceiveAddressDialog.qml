@@ -7,17 +7,21 @@ import Logos.Controls
 import "../controls"
 
 // blockchain.receive_address: another app (the LEZ app's LEZ → L1 bridge, a contacts
-// app) asks for one of this wallet's accounts. The person picks it here; the answer is
-// the account's address and label. Cancel, Esc or a click outside answer "cancelled".
-// Each answer carries the request it belongs to, so a newer request that reopened the
-// dialog is never answered with a pick made for the one before.
+// app) asks for one of this wallet's accounts. The person picks it here; the backend
+// answers with the account's address and label. Cancel, Esc or a click outside answer
+// "cancelled". Each answer carries the request it belongs to, so a newer request that
+// reopened the dialog is never answered with a pick made for the one before. The dialog
+// stays up until the backend has taken the answer, and dismiss() closes it without one.
 LogosDialog {
     id: root
 
     // { address, label, … } as backend.accountRows has them.
     property var accountRows: []
 
-    signal chosen(string requestId, string address, string label)
+    // The request on screen, "" before the first.
+    readonly property string requestId: d.requestId
+
+    signal chosen(string requestId, string address)
     signal cancelled(string requestId)
 
     function ask(requestId, requesterName) {
@@ -26,6 +30,12 @@ LogosDialog {
         d.pickedAddress = "";
         d.answered = false;
         root.open();
+    }
+
+    // The request is answered or gone: closes without answering it.
+    function dismiss() {
+        d.answered = true;
+        root.close();
     }
 
     QtObject {
@@ -41,8 +51,12 @@ LogosDialog {
     preferredWidth: 480
     title: qsTr("Choose an account to receive it")
 
-    onClosed: if (!d.answered)
-        root.cancelled(d.requestId)
+    // As the close starts (Cancel, Esc, a press outside, a phone's drag), not once it has
+    // finished: a request that reopens the dialog meanwhile is not the one declined.
+    onAboutToHide: if (!d.answered) {
+        d.answered = true;
+        root.cancelled(d.requestId);
+    }
 
     body: ColumnLayout {
         objectName: "receiveAddressBody"
@@ -95,15 +109,7 @@ LogosDialog {
             variant: LogosButton.Variant.Primary
             text: qsTr("Use this account")
             enabled: /^[0-9a-fA-F]{64}$/.test(d.pickedAddress)
-            onClicked: {
-                let label = "";
-                for (let i = 0; i < root.accountRows.length; ++i)
-                    if (root.accountRows[i].address === d.pickedAddress)
-                        label = String(root.accountRows[i].name || root.accountRows[i].roleLabel || ""); // the name alone: the asking app shows the key itself
-                d.answered = true;
-                root.chosen(d.requestId, d.pickedAddress.toLowerCase(), label);
-                root.close();
-            }
+            onClicked: root.chosen(d.requestId, d.pickedAddress.toLowerCase())
         }
     ]
 }

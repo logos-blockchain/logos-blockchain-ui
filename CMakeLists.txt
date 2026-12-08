@@ -25,6 +25,12 @@ logos_module(
         src/ClaimsModel.h
         src/ClaimsModel.cpp
         src/CombinePlan.h
+        src/BlockchainIntents.h
+        src/BlockchainIntents.cpp
+        src/LezTarget.h
+        src/LezTarget.cpp
+        src/PickBook.h
+        src/intent_replies.h
     INCLUDE_DIRS
         src
     # TODO(logos-co/logos-liblogos#219): only for the node module's CPU and

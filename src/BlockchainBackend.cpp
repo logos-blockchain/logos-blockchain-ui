@@ -34,6 +34,7 @@
 #include <QThread>
 #include <QTimer>
 #include "CombinePlan.h"
+#include "LezTarget.h"
 #include <QUrl>
 #include <QVariant>
 
@@ -898,43 +899,57 @@ static QVariantMap toVariantMap(const LogosResult& result)
 
 } // namespace result
 
-// Decode a base58 (Bitcoin alphabet) string to raw bytes. On an invalid
-// character *ok is set to false and an empty array is returned.
-static QByteArray decodeBase58(const QString& input, bool* ok)
-{
-    static const QByteArray kAlphabet =
-        "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+namespace {
 
-    const QByteArray s = input.trimmed().toLatin1();
-    QByteArray bytes; // little-endian while building, reversed at the end
-    bytes.append('\0');
+const QString kIntentsModule = QStringLiteral("intents_module");
 
-    for (const char c : s) {
-        const int value = kAlphabet.indexOf(c);
-        if (value < 0) {
-            if (ok) *ok = false;
-            return {};
-        }
-        int carry = value;
-        for (int j = 0; j < bytes.size(); ++j) {
-            carry += static_cast<unsigned char>(bytes[j]) * 58;
-            bytes[j] = static_cast<char>(carry & 0xff);
-            carry >>= 8;
-        }
-        while (carry > 0) {
-            bytes.append(static_cast<char>(carry & 0xff));
-            carry >>= 8;
-        }
+// intents_module through modules().bind_intents(): each reply comes back on the event loop of
+// BlockchainIntents' thread, off the IPC read stack, and never after BlockchainIntents is gone.
+class ModuleIntentsPort : public IntentsPort {
+public:
+    explicit ModuleIntentsPort(BlockchainBackend* backend) : m_backend(backend) {}
+    void setReceiver(QObject* receiver) { m_receiver = receiver; }
+
+    bool ready() const override { return m_backend->isContextReady(); }
+    void request(const QString& intent, const QString& paramsJson, int timeoutMs, Done done) override
+    {
+        m_backend->modules().bind_intents(kIntentsModule).requestAsyncResult(
+            intent, paramsJson, back(std::move(done)), Timeout(timeoutMs));
+    }
+    void result(const QString& handle, const QString& receipt, int timeoutMs, Done done) override
+    {
+        m_backend->modules().bind_intents(kIntentsModule).resultAsyncResult(
+            handle, receipt, back(std::move(done)), Timeout(timeoutMs));
+    }
+    void cancel(const QString& handle, const QString& receipt, int timeoutMs, Done done) override
+    {
+        m_backend->modules().bind_intents(kIntentsModule).cancelAsyncResult(
+            handle, receipt, back(std::move(done)), Timeout(timeoutMs));
+    }
+    void respond(const QString& dispatch, bool ok, const QString& dataJson, const QString& error,
+                 int timeoutMs, Done done) override
+    {
+        m_backend->modules().bind_intents(kIntentsModule).respondAsyncResult(
+            dispatch, ok, dataJson, error, back(std::move(done)), Timeout(timeoutMs));
     }
 
-    // Each leading '1' maps to a leading zero byte.
-    for (int i = 0; i < s.size() && s[i] == '1'; ++i)
-        bytes.append('\0');
+private:
+    std::function<void(logos::AsyncResult<QString>)> back(Done done) const
+    {
+        QPointer<QObject> receiver = m_receiver;
+        return [receiver, done = std::move(done)](logos::AsyncResult<QString> reply) {
+            const bool answered = reply.ok() && !reply.value.isEmpty();
+            const QString value = reply.value;
+            if (receiver)
+                QTimer::singleShot(0, receiver.data(), [done, answered, value] { done(answered, value); });
+        };
+    }
 
-    std::reverse(bytes.begin(), bytes.end());
-    if (ok) *ok = true;
-    return bytes;
-}
+    BlockchainBackend* m_backend;
+    QObject* m_receiver = nullptr;
+};
+
+} // namespace
 
 BlockchainBackend::BlockchainBackend(QObject* parent)
     : BlockchainBackendSimpleSource(parent)
@@ -943,6 +958,26 @@ BlockchainBackend::BlockchainBackend(QObject* parent)
     , m_claimsModel(new ClaimsModel(ClaimLedger::Kind::Staking, this))
     , m_miningClaimsModel(new ClaimsModel(ClaimLedger::Kind::Mining, this))
 {
+    auto port = std::make_unique<ModuleIntentsPort>(this);
+    m_intents = new BlockchainIntents(port.get(), this);
+    port->setReceiver(m_intents);
+    m_intentsPort = std::move(port);
+    connect(m_intents, &BlockchainIntents::receiveAddressRequestChanged, this,
+            [this] { setReceiveAddressRequest(m_intents->receiveAddressRequest()); });
+    connect(m_intents, &BlockchainIntents::bridgeHandOffChanged, this,
+            [this] { setBridgeHandOff(m_intents->bridgeHandOff()); });
+    connect(m_intents, &BlockchainIntents::lezAccountAskChanged, this,
+            [this] { setLezAccountAsk(m_intents->lezAccountAsk()); });
+    connect(m_intents, &BlockchainIntents::unloadFinished, this, [this] {
+        if (!m_unloadReturning)
+            unloadFinished();
+    });
+    // What a hand-off and a pick are checked against.
+    connect(this, &BlockchainBackendSimpleSource::lezChannelIdChanged, this,
+            [this] { m_intents->setLezChannel(lezChannelId()); });
+    connect(this, &BlockchainBackendSimpleSource::accountRowsChanged, this,
+            [this] { m_intents->setAccounts(accountRows()); });
+
     setStatus(NotStarted);
     // Nothing has contradicted it yet; only a failed probe may say otherwise.
     setNodeModuleReachable(true);
@@ -1194,6 +1229,24 @@ void BlockchainBackend::onContextReady()
     // Before anything reads it: the startup work below includes publishing
     // the bootstrap peers this carries.
     setModuleContext(QString::fromStdString(modulePath()));
+
+    // A request of this app's settled: its result is read off the event's stack.
+    modules().bind_intents(kIntentsModule).onSettled([this](const QString& handle) {
+        QTimer::singleShot(0, m_intents, [this, handle] { m_intents->settled(handle); });
+    });
+    // Armed, the first time or again (intents_module started over), lost or abandoned (gone for
+    // good). A delivery taken before a restart has no asker left, so it is noted here, on the
+    // event's own thread.
+    modules().bind_intents(kIntentsModule).onSubscriptionStatus(
+        [this](logos::SubStatus status, std::uint64_t generation) {
+            using S = BlockchainIntents::Subscription;
+            if (status == logos::SubStatus::Armed)
+                m_intents->subscriptionChanged(S::Armed, generation);
+            else if (status == logos::SubStatus::Lost)
+                m_intents->subscriptionChanged(S::Lost, generation);
+            else if (status == logos::SubStatus::Abandoned)
+                m_intents->subscriptionChanged(S::Abandoned, generation);
+        });
 
     // The module's own LogosAPI, so the one client per dependency it caches.
     m_logosAPI = modules().api;
@@ -3907,7 +3960,7 @@ QVariantMap BlockchainBackend::channelDepositWithNotes(
     QString metadataHex;
     if (!metadataBase58.trimmed().isEmpty()) {
         bool ok = false;
-        const QByteArray bytes = decodeBase58(metadataBase58, &ok);
+        const QByteArray bytes = lez::decodeBase58(metadataBase58, &ok);
         if (!ok)
             return result::toVariantMap(result::err(QStringLiteral("Invalid base58 metadata.")));
         metadataHex = QString::fromLatin1(bytes.toHex());
@@ -3949,18 +4002,6 @@ QVariantMap BlockchainBackend::getChannelState(QString channelIdHex)
 // --- Bridge to LEZ ----------------------------------------------------------------
 
 namespace {
-// What LEZ v0.4.1's bridge accepts as a deposit's metadata (borsh DepositMetadata):
-// a public account by key commitment, 01 00 00 + 32 bytes, or a PDA, 01 01 + program
-// + seed. Anything else is credited to nobody, so it is refused before it is sent.
-bool isLezDepositMetadata(const QByteArray& bytes)
-{
-    if (bytes.size() == 35)
-        return bytes.startsWith(QByteArray::fromHex("010000"));
-    if (bytes.size() == 66)
-        return bytes.startsWith(QByteArray::fromHex("0101"));
-    return false;
-}
-
 // Notes as wallet_get_notes returns them: {"notes":[{"id":…,"value":…}, …]}.
 QList<QPair<QString, quint64>> parseNotes(const QVariant& value)
 {
@@ -4013,8 +4054,8 @@ QVariantMap BlockchainBackend::bridgeToLez(QString fromKeyHex, QString amount,
         return result::toVariantMap(result::err(tr("This build has no LEZ channel to bridge into.")));
 
     bool ok = false;
-    const QByteArray metadata = decodeBase58(depositCodeBase58, &ok);
-    if (!ok || !isLezDepositMetadata(metadata))
+    const QByteArray metadata = lez::decodeBase58(depositCodeBase58, &ok);
+    if (!ok || !lez::isDepositMetadata(metadata))
         return result::toVariantMap(result::err(tr("Not a LEZ deposit code.")));
 
     QString amountLepta;
@@ -4409,4 +4450,40 @@ void BlockchainBackend::copyToClipboard(QString text)
     }
     if (QClipboard* clipboard = QGuiApplication::clipboard())
         clipboard->setText(text);
+}
+
+// ---- Intents, through intents_module only (BlockchainIntents) ---------------------------------
+
+QString BlockchainBackend::deliver(const QString& dispatch, const QString& intent,
+                                   const QString& paramsJson, const QString& requester)
+{
+    return m_intents->deliver(dispatch, intent, paramsJson, requester);
+}
+
+bool BlockchainBackend::answerReceiveAddress(QString request, QString address)
+{
+    return m_intents->answerReceiveAddress(request, address);
+}
+
+void BlockchainBackend::declineReceiveAddress(QString request)
+{
+    m_intents->declineReceiveAddress(request);
+}
+
+void BlockchainBackend::takeBridgeHandOff(int n)
+{
+    m_intents->takeBridgeHandOff(n);
+}
+
+void BlockchainBackend::askLezDepositAccount()
+{
+    m_intents->askLezAccount();
+}
+
+LogosShutdown BlockchainBackend::aboutToUnload()
+{
+    m_unloadReturning = true;
+    const bool wait = m_intents->beginUnload();
+    m_unloadReturning = false;
+    return wait ? LogosShutdown::Asynchronous : LogosShutdown::Synchronous;
 }

@@ -1,19 +1,16 @@
-// Bridge to LEZ and blockchain.receive_address, driven through the view's own functions:
-// what another app can and can't make this app do. No node is started, so the bridge's
-// form is fed its inputs directly where a test needs a ready one.
+// The Bridge page, driven through the view's own functions. What other apps can and can't
+// make this app do goes through intents_module: tests/intents.mjs. No node is started, so the
+// bridge's form is fed its inputs directly where a test needs a ready one.
 // Run with `nix run .#ui-tests`.
 import { resolve } from "node:path";
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));
 
-// This build's LEZ channel (metadata lez_channel_id) and one it doesn't know.
+// This build's LEZ channel (metadata lez_channel_id).
 const CHANNEL = "04".repeat(32);
-const OTHER_CHANNEL = "01".repeat(32);
 // base58 of 01 00 00 + a 32-byte key commitment: a public LEZ account.
 const DEPOSIT_CODE = "6nfWqVZUo1ur9fime3E12qnG6bkkhYGrodCKfwSmJYcNUv7";
-// base58 of 01 00 + 32 bytes: the pre-key-rotation shape LEZ v0.4.1 no longer credits.
-const OLD_SHAPE_CODE = "2K7GpVJfuEHRr9Xmr4QJt8c7CHtSux3vLeG6dCLfjTkbi4";
 const ACCOUNT = "ab".repeat(32);
 
 // Evaluated in the context of the object, so that file's ids resolve. The view's root
@@ -42,39 +39,73 @@ async function viewReady(app) {
   expectEqual(await onView(app, "bridge.channel"), CHANNEL, "this build's LEZ channel");
 }
 
-test("bridge: a request naming another channel is refused", async (app) => {
+// What the Bridge page says about an ask's outcome (backend.lezAccountAsk), once per ask.
+// tests/intents.mjs asks through the real intents_module; this covers each outcome's words.
+test("bridge: each lez.choose_deposit_account outcome shows once, in words", async (app) => {
   await viewReady(app);
   const r = JSON.parse(await onView(app, `(function () {
-      root.openBridge("test-foreign", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${OTHER_CHANNEL}" }, "test_app")
-      return JSON.stringify({ target: bridge.target, note: bridge.note, section: walletView.currentIndex })
+      const out = {}
+      bridge.askShown = 1000
+      bridge.target = null; bridge.note = ""
+      bridge.showAsk({ n: 1001, state: "error", error: "unavailable" })
+      out.unavailable = bridge.note
+      bridge.note = ""
+      bridge.showAsk({ n: 1001, state: "error", error: "unavailable" })
+      out.again = bridge.note
+      bridge.showAsk({ n: 1002, state: "asking" })
+      out.asking = bridge.note
+      bridge.showAsk({ n: 1002, state: "error", error: "cancelled" })
+      out.cancelled = bridge.note
+      bridge.showAsk({ n: 1003, state: "error", error: "unreachable" })
+      out.unreachable = bridge.note
+      bridge.showAsk({ n: 1004, state: "refused", refused: "bad_deposit_code" })
+      out.refused = bridge.note
+      bridge.showAsk({ n: 1005, state: "ok", target: { accountId: "acct", label: "", depositCode: "${DEPOSIT_CODE}", source: "" } })
+      out.target = bridge.target
+      out.okNote = bridge.note
+      return JSON.stringify(out)
   })()`));
-  expectEqual(r.target, null, "the recipient");
-  if (!/test_app asked to deposit into a channel this version doesn't know/.test(r.note))
-    throw new Error(`no refusal shown: ${r.note}`);
-  expectEqual(r.section, 2, "the open wallet section (Bridge)");
+  if (!/^No installed app can give a LEZ account/.test(r.unavailable)) throw new Error(`unavailable: ${r.unavailable}`);
+  expectEqual(r.again, "", "the same outcome again");
+  expectEqual(r.asking, "", "while asking");
+  expectEqual(r.cancelled, "", "a cancel");
+  if (!/^Couldn't ask the other apps/.test(r.unreachable)) throw new Error(`unreachable: ${r.unreachable}`);
+  expectEqual(r.refused, "That app gave a code that isn't a LEZ deposit code. Nothing was filled in.", "a refused account");
+  expectEqual(r.target && r.target.depositCode, DEPOSIT_CODE, "the account taken");
+  expectEqual(r.okNote, "", "no note once taken");
 });
 
-test("bridge: a malformed or outdated deposit code is refused", async (app) => {
+// The view outlives a connection to the backend. Connected again, to a backend that came back
+// and counts its asks from 1 again, its outcomes show; to the same one, an outcome that settled
+// meanwhile shows. One from before the view was first connected doesn't.
+test("bridge: ask outcomes show after the view is connected again", async (app) => {
   await viewReady(app);
-  for (const code of ["3QJmnh", OLD_SHAPE_CODE, "0OIl", ""]) {
-    const why = await onView(app, `bridge.accept({ deposit_code: "${code}" }, "test_app")`);
-    if (!/isn't a LEZ deposit code/.test(why)) throw new Error(`code ${JSON.stringify(code)} accepted: ${why}`);
-  }
-});
-
-test("bridge: an accepted request is marked with the app that sent it", async (app) => {
-  await viewReady(app);
+  // This view had shown ask 1000; the backend it is connected to again has asked nothing.
+  const restarted = await onView(app, `(function () {
+      bridge.target = null; bridge.note = ""
+      bridge.askShown = 1000
+      root.showIntentsHeld()
+      bridge.showAsk({ n: 1, state: "error", error: "unreachable" })
+      return bridge.note
+  })()`);
+  if (!/^Couldn't ask the other apps/.test(restarted)) throw new Error(`after the backend came back: "${restarted}"`);
   const r = JSON.parse(await onView(app, `(function () {
-      root.openBridge("test-ok", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${CHANNEL}", account_id: "acct" }, "test_app")
-      return JSON.stringify({ target: bridge.target, note: bridge.note })
+      const out = {}
+      // The same backend: ask 2 settled while the view wasn't connected.
+      bridge.note = ""
+      bridge.showHeldAsk({ n: 2, state: "error", error: "unreachable" })
+      out.meanwhile = bridge.note
+      // A view connected for the first time: what the backend holds from before isn't shown.
+      bridge.note = ""; bridge.connectedBefore = false
+      bridge.showHeldAsk({ n: 3, state: "error", error: "unreachable" })
+      out.first = bridge.note
+      out.firstShown = bridge.askShown
+      bridge.connectedBefore = true
+      return JSON.stringify(out)
   })()`));
-  expectEqual(r.note, "", "the refusal note");
-  expectEqual(r.target && r.target.source, "test_app", "who named the recipient");
-  expectEqual(r.target && r.target.depositCode, DEPOSIT_CODE, "the deposit code");
-  // The channel is never taken from the request: a request without one uses this build's.
-  expectEqual(await onView(app, `bridge.accept({ deposit_code: "${DEPOSIT_CODE}" }, "")`), "", "a request without a channel");
-  const help = await onNamed(app, "bridgeToField", "help");
-  if (!/^Named by the app you picked\./.test(help)) throw new Error(`To help: ${help}`);
+  if (!/^Couldn't ask the other apps/.test(r.meanwhile)) throw new Error(`settled meanwhile: "${r.meanwhile}"`);
+  expectEqual(r.first, "", "an outcome from before the view");
+  expectEqual(r.firstShown, 3, "the ask counted as shown");
 });
 
 // The form fed what a running, caught-up node gives it, so only the channel check differs.
@@ -108,11 +139,12 @@ test("bridge: Review waits for the channel check", async (app) => {
 // break. Beside Retry (a failed channel check) it used to run on under the button.
 test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
   await viewReady(app);
-  // On screen: the Wallet tab's Bridge section, as a request opens it. A fresh user dir has
+  // On screen: the Wallet tab's Bridge section, as a hand-off opens it. A fresh user dir has
   // no node config, so setup covers the tabs: closed as its Exit does.
   await onView(app, `(function () {
       root.closeSetup()
-      root.openBridge("test-layout", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${CHANNEL}" }, "test_app")
+      for (let i = 0; i < sectionTabs.count; ++i) { const t = sectionTabs.itemAt(i); if (t && t.objectName === "tabWallet") sectionTabs.currentIndex = i }
+      walletView.showBridge()
       return true
   })()`);
   await app.waitFor(async () => {
@@ -144,7 +176,8 @@ test("bridge: the progress stays on the page when the form is taller than it", a
   await viewReady(app);
   await onView(app, `(function () {
       root.closeSetup()
-      root.openBridge("test-short", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${CHANNEL}" }, "test_app")
+      for (let i = 0; i < sectionTabs.count; ++i) { const t = sectionTabs.itemAt(i); if (t && t.objectName === "tabWallet") sectionTabs.currentIndex = i }
+      walletView.showBridge()
       return true
   })()`);
   await app.waitFor(async () => {
@@ -200,47 +233,6 @@ test("bridge: a submitted deposit says LEZ usually credits it within minutes", a
       return resultNotice.title
   })()`);
   if (!/LEZ usually credits it within minutes; it's final after about 10 hours\./.test(title)) throw new Error(`outcome: ${title}`);
-});
-
-const PICK = "cd".repeat(32);
-
-async function askForAddress(app, requestId, requester) {
-  await onView(app, `(function () {
-      receiveAddressDialog.accountRows = [{ address: "${PICK}", name: "Picked", label: "Picked · cdcdcdcd…cdcdcd" }]
-      receiveAddress.receive("${requestId}", "${requester}")
-      return true
-  })()`);
-}
-
-test("receive address: the dialog names the requester; Cancel answers that request", async (app) => {
-  await viewReady(app);
-  await askForAddress(app, "test-r1", "app_one");
-  expectEqual(await onView(app, "receiveAddressDialog.visible"), true, "the dialog is open");
-  const line = await onNamed(app, "receiveAddressRequester", "text");
-  if (!line.startsWith("app_one asks for one of your Logos Blockchain accounts")) throw new Error(`requester line: ${line}`);
-  await onNamed(app, "receiveAddressCancel", "(function () { clicked(); return true })()");
-  await app.waitFor(async () => {
-    if (await onView(app, "receiveAddressDialog.visible") !== false) throw new Error("still open");
-  }, { timeout: 5000, interval: 100, description: "the dialog to close" });
-  expectEqual(await onView(app, "receiveAddress.requestId"), "", "the waiting request (answered)");
-});
-
-test("receive address: a newer request takes over and gets the answer", async (app) => {
-  await viewReady(app);
-  await askForAddress(app, "test-r2", "app_one");
-  await onNamed(app, "receiveAddressAccount", `(function () { picked("${PICK}"); return true })()`);
-  expectEqual(await onNamed(app, "receiveAddressChoose", "enabled"), true, "Use this account, with a pick");
-  // A second request while the dialog is open: the first is cancelled, the pick is cleared.
-  await askForAddress(app, "test-r3", "app_two");
-  expectEqual(await onView(app, "receiveAddress.requestId"), "test-r3", "the waiting request");
-  expectEqual(await onView(app, "receiveAddressDialog.visible"), true, "the dialog stays open");
-  expectEqual(await onNamed(app, "receiveAddressChoose", "enabled"), false, "Use this account, pick cleared");
-  const line = await onNamed(app, "receiveAddressRequester", "text");
-  if (!line.startsWith("app_two asks")) throw new Error(`requester line: ${line}`);
-  // Answering now answers test-r3.
-  await onNamed(app, "receiveAddressAccount", `(function () { picked("${PICK}"); return true })()`);
-  await onNamed(app, "receiveAddressChoose", "(function () { clicked(); return true })()");
-  expectEqual(await onView(app, "receiveAddress.requestId"), "", "the waiting request (answered)");
 });
 
 run();
