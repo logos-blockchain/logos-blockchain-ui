@@ -166,30 +166,42 @@ ColumnLayout {
                 help: root.target ? d.targetSource + ". " + d.channelText : ""
                 error: root.targetNote.length > 0 ? root.targetNote : (root.channelCheck === "missing" || root.channelCheck === "error") ? d.channelText : ""
 
-                RowLayout {
+                // Until an account is chosen, the button alone, full width.
+                LogosButton {
+                    objectName: "chooseLezAccount"
+                    Layout.fillWidth: true
+                    visible: root.target === null
+                    text: qsTr("Choose LEZ account")
+                    enabled: !d.bridging
+                    onClicked: root.chooseAccountRequested()
+                }
+                // Then the account, and its buttons at the end; they go under it once the account
+                // would be too narrow beside them.
+                LogosItemLayout {
+                    Layout.fillWidth: true
+                    visible: root.target !== null
                     spacing: Theme.spacing.small
-                    // Until an account is chosen, the button alone, full width.
+
                     LogosText {
                         objectName: "bridgeToName"
-                        Layout.fillWidth: true
-                        visible: root.target !== null
                         // With no label it is the account id: one long word, broken anywhere.
                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         text: d.targetName
                     }
-                    LogosButton {
-                        objectName: "bridgeRecheckChannel"
-                        visible: root.target !== null && root.channelCheck === "error"
-                        text: qsTr("Retry")
-                        onClicked: root.channelRecheckRequested()
-                    }
-                    LogosButton {
-                        objectName: "chooseLezAccount"
-                        Layout.fillWidth: root.target === null
-                        text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
-                        enabled: !d.bridging
-                        onClicked: root.chooseAccountRequested()
-                    }
+                    meta: [
+                        LogosButton {
+                            objectName: "bridgeRecheckChannel"
+                            visible: root.channelCheck === "error"
+                            text: qsTr("Retry")
+                            onClicked: root.channelRecheckRequested()
+                        },
+                        LogosButton {
+                            objectName: "changeLezAccount"
+                            text: qsTr("Change")
+                            enabled: !d.bridging
+                            onClicked: root.chooseAccountRequested()
+                        }
+                    ]
                 }
             }
 
@@ -297,6 +309,9 @@ ColumnLayout {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         body: ColumnLayout {
+            objectName: "bridgeReviewBody"
+            // The dialog itself, for tests: a popup isn't in its items' parent chain.
+            readonly property var dialog: reviewDialog
             spacing: Theme.spacing.small
 
             Repeater {

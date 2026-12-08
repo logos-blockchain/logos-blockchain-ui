@@ -162,12 +162,16 @@ test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
     if (await onNamed(app, "bridgeRecheckChannel", "visible && width > 0") !== true) throw new Error("no Retry yet");
   }, { timeout: 10000, interval: 200, description: "Retry beside the account" });
   const name = JSON.parse(await onNamed(app, "bridgeToName", `JSON.stringify({ width: width,
-      natural: implicitWidth, painted: contentWidth, right: mapToItem(null, width, 0).x })`));
-  const retryLeft = await onNamed(app, "bridgeRecheckChannel", "mapToItem(null, 0, 0).x");
+      natural: implicitWidth, painted: contentWidth, right: mapToItem(null, width, 0).x,
+      bottom: mapToItem(null, 0, height).y })`));
+  const retry = JSON.parse(await onNamed(app, "bridgeRecheckChannel",
+      "JSON.stringify({ left: mapToItem(null, 0, 0).x, top: mapToItem(null, 0, 0).y })"));
   // The id must not fit on one line here, or this case proves nothing.
   if (!(name.natural > name.width)) throw new Error(`the id fits on one line (${name.natural} of ${name.width} px)`);
   if (name.painted > name.width + 0.5) throw new Error(`the id runs ${name.painted - name.width} px past its slot`);
-  if (name.right > retryLeft + 0.5) throw new Error(`the id's slot ends at ${name.right}, Retry starts at ${retryLeft}`);
+  // Retry sits beside the id or, where there's no room, under it: never over it.
+  if (name.right > retry.left + 0.5 && name.bottom > retry.top + 0.5)
+    throw new Error(`the id's slot (right ${name.right}, bottom ${name.bottom}) overlaps Retry at (${retry.left}, ${retry.top})`);
 });
 
 // A running bridge on a short page: the progress under the form used to sit past the page's

@@ -16,6 +16,7 @@ import "views"
 
 Rectangle {
     id: root
+    objectName: "blockchainRoot"
 
     readonly property var backend: logos.module("blockchain_ui")
     // `ready` can't be a binding on logos.isViewModuleReady(): that's a
