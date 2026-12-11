@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for the plain C++ helpers (no Qt). Builds into /extra/tmp, not the tree.
+# Unit tests for the plain C++ helpers (no Qt). Builds into $TMPDIR (default /tmp), not the
+# tree. Also run by `nix flake check` (checks.<system>.unit in flake.nix).
 set -eu
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/combine_plan_test
