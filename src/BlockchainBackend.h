@@ -383,6 +383,11 @@ private:
     void updateNoteLimit(const QString& addressHex);
     void refreshWatchedNoteLimits();
     bool checkCombined();
+    // A combine round from `address` is in flight. Send and Bridge from it are refused
+    // meanwhile: the wallet reserves the round's notes, but a send would read as the round
+    // landing and a bridge's prepared note could be merged before its deposit.
+    bool combiningFrom(const QString& address) const;
+    bool bridgingFrom(const QString& address) const;
 
     LogosAPI* m_logosAPI = nullptr;
     LogosAPIClient* m_blockchainClient = nullptr;

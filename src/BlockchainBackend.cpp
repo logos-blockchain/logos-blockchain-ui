@@ -3757,6 +3757,9 @@ QVariantMap BlockchainBackend::transferFunds(
         return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
 
     // amountStr is canonical tokens from the view; the module takes lepta.
+    if (combiningFrom(normalizeHex(fromKeyHex)))
+        return result::toVariantMap(result::err(tr("This account is combining notes. Send once that ends.")));
+
     QString amountLepta;
     QString amountError;
     if (!leptaFromToken(amountStr, &amountLepta, &amountError))
@@ -4003,6 +4006,8 @@ QVariantMap BlockchainBackend::bridgeToLez(QString fromKeyHex, QString amount,
         return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
     if (bridgeState().value(QStringLiteral("active")).toBool())
         return result::toVariantMap(result::err(tr("A bridge is already running.")));
+    if (combiningFrom(normalizeHex(fromKeyHex)))
+        return result::toVariantMap(result::err(tr("This account is combining notes. Bridge once that ends.")));
     // Only the channel this build ships with: another app never chooses where a deposit goes.
     if (lezChannelId().isEmpty())
         return result::toVariantMap(result::err(tr("This build has no LEZ channel to bridge into.")));
@@ -4183,6 +4188,11 @@ QVariantMap BlockchainBackend::combineNotes(QString addressHex)
     const QString address = normalizeHex(addressHex);
     if (!m_combineAddress.isEmpty() || m_untilActive)
         return result::toVariantMap(result::err(tr("Already combining notes.")));
+    if (bridgingFrom(address)) {
+        const QString error = tr("A bridge from this account is running. Combine once it's deposited.");
+        finishCombine(address, QStringLiteral("error"), error);
+        return result::toVariantMap(result::err(error));
+    }
     const RoundStart start = startCombineRound(address);
     if (start.kind == RoundStart::Fits)
         finishCombine(address, QStringLiteral("fits"));
@@ -4207,6 +4217,11 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
     const quint64 target = amountLepta.toULongLong(&ok);
     if (!ok || target == 0)
         return result::toVariantMap(result::err(tr("Enter an amount first.")));
+    if (bridgingFrom(address)) {
+        const QString error = tr("A bridge from this account is running. Combine once it's deposited.");
+        finishCombine(address, QStringLiteral("error"), error);
+        return result::toVariantMap(result::err(error));
+    }
 
     m_watchedNoteLimits.insert(address);
     updateNoteLimit(address);
@@ -4327,6 +4342,16 @@ BlockchainBackend::RoundStart BlockchainBackend::startCombineRound(const QString
     }
     m_combineTimer->start();
     return {RoundStart::Sent, {}};
+}
+
+bool BlockchainBackend::combiningFrom(const QString& address) const
+{
+    return !m_combineAddress.isEmpty() && m_combineAddress == address;
+}
+
+bool BlockchainBackend::bridgingFrom(const QString& address) const
+{
+    return bridgeState().value(QStringLiteral("active")).toBool() && m_bridgeJob.from == address;
 }
 
 // True once the combining transfer is in a block: the note count has dropped by about

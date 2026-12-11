@@ -21,6 +21,10 @@ ColumnLayout {
     property var combine: ({})
     property string amountLepta: ""
     property bool ready: true
+    // Another account is combining: one combine runs at a time.
+    property bool otherAccountCombining: false
+    // This account is combining: Send and Bridge from it wait (the backend refuses them).
+    readonly property bool combining: d.combining
 
     signal combineRequested
     signal combineUntilFitsRequested
@@ -132,14 +136,14 @@ ColumnLayout {
         LogosButton {
             objectName: "noteLimitCombine"
             text: d.combining && !d.until ? qsTr("Combining…") : qsTr("Combine notes")
-            enabled: root.ready && !d.combining
+            enabled: root.ready && !d.combining && !root.otherAccountCombining
             onClicked: root.combineRequested()
         }
         LogosButton {
             objectName: "noteLimitCombineUntil"
             visible: (root.overLimit && (root.roundsNeeded > 1 || root.roundsNeeded === -2)) || d.until && d.combining
             text: d.combining && d.until ? d.progress + "…" : qsTr("Combine until it fits")
-            enabled: root.ready && !d.combining
+            enabled: root.ready && !d.combining && !root.otherAccountCombining
             onClicked: root.combineUntilFitsRequested()
         }
         LogosButton {
@@ -155,7 +159,7 @@ ColumnLayout {
             wrapMode: Text.WordWrap
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textTertiary
-            text: qsTr("Merges the %1 largest notes into one, sent to this same account.").arg(root.maxInputs)
+            text: root.otherAccountCombining ? qsTr("Another account is combining notes; one combine runs at a time.") : qsTr("Merges the %1 largest notes into one, sent to this same account.").arg(root.maxInputs)
         }
     }
 
