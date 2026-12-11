@@ -36,6 +36,8 @@ ColumnLayout {
     signal copyToClipboard(string text)
     signal noteLimitWanted(string addressHex)
     signal combineRequested(string addressHex)
+    signal combineUntilFitsRequested(string addressHex, string amountLepta)
+    signal cancelCombineRequested
 
     property string resultHash: ""
     property string resultError: ""
@@ -229,9 +231,12 @@ ColumnLayout {
             Layout.fillWidth: true
             limit: root.noteLimits[d.fromKey] || ({})
             combine: String(root.combineState.address || "") === d.fromKey ? root.combineState : ({})
+            otherAccountCombining: !!root.combineState.active && String(root.combineState.address || "") !== d.fromKey
             amountLepta: d.amountLepta
             ready: d.nodeReady
             onCombineRequested: root.combineRequested(d.fromAddress)
+            onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         LogosButton {
@@ -242,7 +247,7 @@ ColumnLayout {
             text: qsTr("Send")
             // A transfer needs a node to build and submit it. Without one
             // the form would take the details and fail at the module.
-            enabled: d.nodeReady && d.fromAddress.length > 0 && d.recipientValid && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit
+            enabled: d.nodeReady && d.fromAddress.length > 0 && d.recipientValid && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit && !noteLimit.combining
             // Canonical tokens; the backend scales it to lepta.
             onClicked: root.transferRequested(d.fromAddress, d.recipientKey, Units.normalizeInput(transferAmountField.text))
         }

@@ -49,6 +49,8 @@ ColumnLayout {
     signal bridgeRequested(string fromKeyHex, string amount, string depositCode, string toLabel)
     signal noteLimitWanted(string addressHex)
     signal combineRequested(string addressHex)
+    signal combineUntilFitsRequested(string addressHex, string amountLepta)
+    signal cancelCombineRequested
 
     QtObject {
         id: d
@@ -75,7 +77,7 @@ ColumnLayout {
         readonly property string targetName: root.target ? String(root.target.label || root.target.accountId || "") : ""
         readonly property string targetSource: root.target ? (String(root.target.source || "").length > 0 ? qsTr("Named by %1").arg(root.target.source) : qsTr("Named by the app you picked")) : ""
 
-        readonly property bool canReview: d.nodeReady && !d.bridging && d.fromAddress.length > 0 && root.target !== null && root.channelCheck === "ok" && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit
+        readonly property bool canReview: d.nodeReady && !d.bridging && d.fromAddress.length > 0 && root.target !== null && root.channelCheck === "ok" && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit && !noteLimit.combining
 
         readonly property string stepText: {
             const amount = Units.format(String(root.bridgeState.amountLepta || ""));
@@ -217,9 +219,12 @@ ColumnLayout {
             Layout.fillWidth: true
             limit: root.noteLimits[d.fromKey] || ({})
             combine: String(root.combineState.address || "") === d.fromKey ? root.combineState : ({})
+            otherAccountCombining: !!root.combineState.active && String(root.combineState.address || "") !== d.fromKey
             amountLepta: d.amountLepta
             ready: d.nodeReady
             onCombineRequested: root.combineRequested(d.fromAddress)
+            onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         LogosButton {

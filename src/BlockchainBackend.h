@@ -120,6 +120,8 @@ public slots:
                             QString toLabel) override;
     void watchNoteLimit(QString addressHex) override;
     QVariantMap combineNotes(QString addressHex) override;
+    QVariantMap combineUntilFits(QString addressHex, QString amountLepta) override;
+    void cancelCombine() override;
     QVariantMap powStartMining() override;
     QVariantMap powStopMining() override;
     QVariantMap powClaimableRewards() override;
@@ -341,8 +343,10 @@ private:
     // TODO(logos-blockchain-module): read these from blockchain_module once it exposes
     // them. The cap is MAX_ZK_SIGNING_KEYS (logos-blockchain kms/keys/src/keys/zk/public.rs).
     static constexpr int kMaxTransferInputs = 32;
-    // Kept back from the largest notes' total to pay the fee; fees run ~0.00001.
+    // Kept back from the largest notes' total to pay the fee; fees run ~0.00001, and a
+    // combine round gets the rest back as change (CombinePlan.h).
     static constexpr quint64 kFeeMarginLepta = 1000000;
+    static constexpr quint64 kExpectedFeeLepta = 10000;
     // A combine is done once the note count has dropped by about the 31 notes it folds
     // in; this much slack covers notes mined or received meanwhile.
     static constexpr int kCombineSlack = 10;
@@ -354,12 +358,38 @@ private:
     int m_combineCountBefore = 0;
     int m_combinePolls = 0;
     QTimer* m_combineTimer = nullptr;
+    QString m_combineLimitBefore;    // the one-transfer limit when the round started
+    // "Combine until it fits": rounds run back to back until one transfer carries the target.
+    bool m_untilActive = false;
+    bool m_untilCancel = false;
+    quint64 m_untilTarget = 0;
+    int m_untilRound = 0;
+    int m_untilRounds = 0;
+    qint64 m_untilStartedAtMs = 0;
+    QString m_untilLimitStart;       // the limit when the loop started, for "Up from"
+    // Sends one combining transfer for `address` and starts waiting for its block. Never
+    // ends the combine itself: when the round isn't sent, the caller ends it, once.
+    struct RoundStart {
+        enum Kind { Sent, Fits, Failed } kind;
+        QString error; // why, when Failed
+    };
+    RoundStart startCombineRound(const QString& address);
+    // Takes the address by value: callers pass m_combineAddress, which this clears first.
+    void finishCombine(QString address, const QString& outcome, const QString& error = {});
+    void publishCombineRunning(const QString& address);
     // The account's notes as {id, value} or nullopt when they couldn't be read.
     std::optional<QList<QPair<QString, quint64>>> readNotes(const QString& addressHex,
                                                              QString* error = nullptr);
-    void updateNoteLimit(const QString& addressHex);
+    // Re-reads noteLimits[addressHex]; false when the notes couldn't be read (the entry is
+    // then left as it was).
+    bool updateNoteLimit(const QString& addressHex);
     void refreshWatchedNoteLimits();
     bool checkCombined();
+    // A combine round from `address` is in flight. Send and Bridge from it are refused
+    // meanwhile: the wallet reserves the round's notes, but a send would read as the round
+    // landing and a bridge's prepared note could be merged before its deposit.
+    bool combiningFrom(const QString& address) const;
+    bool bridgingFrom(const QString& address) const;
 
     LogosAPI* m_logosAPI = nullptr;
     LogosAPIClient* m_blockchainClient = nullptr;
