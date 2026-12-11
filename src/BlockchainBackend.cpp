@@ -4248,7 +4248,7 @@ void BlockchainBackend::publishCombineRunning(const QString& address)
     setCombineState(state);
 }
 
-void BlockchainBackend::finishCombine(const QString& address, const QString& outcome,
+void BlockchainBackend::finishCombine(QString address, const QString& outcome,
                                       const QString& error)
 {
     m_combineAddress.clear();

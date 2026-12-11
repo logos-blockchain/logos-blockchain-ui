@@ -368,7 +368,8 @@ private:
     // Sends one combining transfer for `address` and starts waiting for its block.
     // Returns "" when the transfer was sent, else why it was not.
     QString startCombineRound(const QString& address);
-    void finishCombine(const QString& address, const QString& outcome, const QString& error = {});
+    // Takes the address by value: callers pass m_combineAddress, which this clears first.
+    void finishCombine(QString address, const QString& outcome, const QString& error = {});
     void publishCombineRunning(const QString& address);
     // The account's notes as {id, value} or nullopt when they couldn't be read.
     std::optional<QList<QPair<QString, quint64>>> readNotes(const QString& addressHex,
