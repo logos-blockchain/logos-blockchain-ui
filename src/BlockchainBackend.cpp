@@ -4123,7 +4123,7 @@ void BlockchainBackend::updateNoteLimit(const QString& addressHex)
     QStringList byRound;
     for (const std::uint64_t v : combine_plan::limitsByRound(
              std::vector<std::uint64_t>(values.cbegin(), values.cend()), kFeeMarginLepta,
-             kMaxTransferInputs))
+             kExpectedFeeLepta, kMaxTransferInputs))
         byRound.append(QString::number(v));
 
     QVariantMap limits = noteLimits();

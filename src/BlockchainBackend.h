@@ -343,8 +343,10 @@ private:
     // TODO(logos-blockchain-module): read these from blockchain_module once it exposes
     // them. The cap is MAX_ZK_SIGNING_KEYS (logos-blockchain kms/keys/src/keys/zk/public.rs).
     static constexpr int kMaxTransferInputs = 32;
-    // Kept back from the largest notes' total to pay the fee; fees run ~0.00001.
+    // Kept back from the largest notes' total to pay the fee; fees run ~0.00001, and a
+    // combine round gets the rest back as change (CombinePlan.h).
     static constexpr quint64 kFeeMarginLepta = 1000000;
+    static constexpr quint64 kExpectedFeeLepta = 10000;
     // A combine is done once the note count has dropped by about the 31 notes it folds
     // in; this much slack covers notes mined or received meanwhile.
     static constexpr int kCombineSlack = 10;

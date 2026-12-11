@@ -19,10 +19,11 @@ namespace combine_plan {
 
 // What one transfer can carry now (index 0) and after each further combine round (index k),
 // simulated on `notes`. Ends once every note fits in one transfer (no more rounds help), or
-// after `maxRounds`. Never empty.
+// after `maxRounds`. Never empty. `expectedFee` is what a round's transfer pays: the rest of
+// the fee margin comes back as a change note.
 inline std::vector<std::uint64_t> limitsByRound(std::vector<std::uint64_t> notes,
-                                                std::uint64_t feeMargin, int maxInputs = 32,
-                                                int maxRounds = 200)
+                                                std::uint64_t feeMargin, std::uint64_t expectedFee,
+                                                int maxInputs = 32, int maxRounds = 200)
 {
     std::sort(notes.begin(), notes.end(), std::greater<std::uint64_t>());
     std::vector<std::uint64_t> limits;
@@ -35,12 +36,14 @@ inline std::vector<std::uint64_t> limitsByRound(std::vector<std::uint64_t> notes
         limits.push_back(limit);
         if (notes.size() <= std::size_t(maxInputs) || round >= maxRounds)
             break;
-        // The round's transfer: the `take` largest notes in, one note of `limit` out. The
-        // change left from the fee margin is a few hundred thousand base units at most and
-        // is left out, so the count can only err towards one round too many, never too few.
+        // The round's transfer: the `take` largest notes in; out, one note of `limit` and the
+        // change, the fee margin less the fee (about 990,000 base units a round).
         notes.erase(notes.begin(), notes.begin() + std::ptrdiff_t(take));
-        notes.insert(std::upper_bound(notes.begin(), notes.end(), limit, std::greater<std::uint64_t>()),
-                     limit);
+        const std::uint64_t change = top - limit > expectedFee ? top - limit - expectedFee : 0;
+        for (const std::uint64_t out : {limit, change})
+            if (out > 0)
+                notes.insert(std::upper_bound(notes.begin(), notes.end(), out, std::greater<std::uint64_t>()),
+                             out);
     }
     return limits;
 }
