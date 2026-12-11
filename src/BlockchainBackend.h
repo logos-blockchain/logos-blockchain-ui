@@ -380,7 +380,9 @@ private:
     // The account's notes as {id, value} or nullopt when they couldn't be read.
     std::optional<QList<QPair<QString, quint64>>> readNotes(const QString& addressHex,
                                                              QString* error = nullptr);
-    void updateNoteLimit(const QString& addressHex);
+    // Re-reads noteLimits[addressHex]; false when the notes couldn't be read (the entry is
+    // then left as it was).
+    bool updateNoteLimit(const QString& addressHex);
     void refreshWatchedNoteLimits();
     bool checkCombined();
     // A combine round from `address` is in flight. Send and Bridge from it are refused

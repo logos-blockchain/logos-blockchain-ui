@@ -4122,11 +4122,11 @@ std::optional<QList<QPair<QString, quint64>>> BlockchainBackend::readNotes(
     return parseNotes(r.value(QStringLiteral("value")));
 }
 
-void BlockchainBackend::updateNoteLimit(const QString& addressHex)
+bool BlockchainBackend::updateNoteLimit(const QString& addressHex)
 {
     const auto notes = readNotes(addressHex);
     if (!notes)
-        return;
+        return false;
     QList<quint64> values;
     for (const auto& note : *notes)
         values.append(note.second);
@@ -4153,6 +4153,7 @@ void BlockchainBackend::updateNoteLimit(const QString& addressHex)
         {QStringLiteral("planComplete"), plan.complete},
     });
     setNoteLimits(limits);
+    return true;
 }
 
 void BlockchainBackend::watchNoteLimit(QString addressHex)
@@ -4224,10 +4225,9 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
     }
 
     m_watchedNoteLimits.insert(address);
-    updateNoteLimit(address);
-    const QVariantMap limit = noteLimits().value(address).toMap();
-    if (limit.isEmpty())
+    if (!updateNoteLimit(address))
         return result::toVariantMap(result::err(tr("Couldn't read this account's notes.")));
+    const QVariantMap limit = noteLimits().value(address).toMap();
     const int rounds = combine_plan::roundsToFit(publishedPlan(limit), target);
     m_combineLimitBefore = limit.value(QStringLiteral("maxOneTxLepta")).toString();
     if (rounds == combine_plan::kCantFit) {
@@ -4313,7 +4313,8 @@ BlockchainBackend::RoundStart BlockchainBackend::startCombineRound(const QString
     // bridge or send has since spent, and the wallet would then reach for hundreds of
     // tiny notes to make up the difference.
     m_watchedNoteLimits.insert(address);
-    updateNoteLimit(address);
+    if (!updateNoteLimit(address))
+        return {RoundStart::Failed, tr("Couldn't read this account's notes.")};
     const QVariantMap limit = noteLimits().value(address).toMap();
     m_combineLimitBefore = limit.value(QStringLiteral("maxOneTxLepta")).toString();
     if (!limit.value(QStringLiteral("limited")).toBool())
