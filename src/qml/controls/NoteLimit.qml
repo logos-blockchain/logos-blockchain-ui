@@ -31,7 +31,8 @@ ColumnLayout {
     readonly property string maxOneTxLepta: String(root.limit.maxOneTxLepta || "")
     readonly property bool overLimit: root.limited && root.amountLepta.length > 0 && Units.compareLepta(root.amountLepta, root.maxOneTxLepta) > 0
     // Combine rounds the amount needs, from the backend's simulation on this account's notes
-    // (limit.limitsByRound): 0 fits now, -1 can't fit even with every note merged.
+    // (limit.limitsByRound): 0 fits now, -1 can't fit even with every note merged, -2 needs
+    // more rounds than the simulation ran (limit.planComplete false).
     readonly property int roundsNeeded: {
         const plan = root.limit.limitsByRound || [];
         if (root.amountLepta.length === 0 || plan.length === 0)
@@ -39,7 +40,7 @@ ColumnLayout {
         for (let k = 0; k < plan.length; ++k)
             if (Units.compareLepta(String(plan[k]), root.amountLepta) >= 0)
                 return k;
-        return -1;
+        return root.limit.planComplete === false ? -2 : -1;
     }
     readonly property string mostEverLepta: {
         const plan = root.limit.limitsByRound || [];
@@ -51,7 +52,9 @@ ColumnLayout {
         readonly property bool combining: !!root.combine.active
         readonly property bool until: !!root.combine.until
         readonly property int round: Number(root.combine.round || 0)
+        // 0 while the loop needs more rounds than the backend's plan simulated.
         readonly property int rounds: Number(root.combine.rounds || 0)
+        readonly property string progress: d.rounds > 0 ? qsTr("Combining %1 of %2").arg(d.round).arg(d.rounds) : qsTr("Combining round %1").arg(d.round)
         // Elapsed time of "Combine until it fits", ticking while it runs.
         property double now: Date.now()
         readonly property string elapsed: {
@@ -70,7 +73,7 @@ ColumnLayout {
             if (d.combining) {
                 if (!d.until)
                     return qsTr("Combining %1 notes into one; waiting for a block…").arg(root.maxInputs);
-                return root.combine.cancelRequested ? qsTr("Combining %1 of %2… %3. Stopping after this round.").arg(d.round).arg(d.rounds).arg(d.elapsed) : qsTr("Combining %1 of %2… %3. Each round waits for a block.").arg(d.round).arg(d.rounds).arg(d.elapsed);
+                return (root.combine.cancelRequested ? qsTr("%1… %2. Stopping after this round.") : qsTr("%1… %2. Each round waits for a block.")).arg(d.progress).arg(d.elapsed);
             }
             switch (String(root.combine.outcome || "")) {
             case "combined":
@@ -78,7 +81,7 @@ ColumnLayout {
             case "fits":
                 return d.until ? qsTr("Done in %1 rounds (%2): one transfer can carry the amount now.").arg(d.round).arg(d.elapsed) : qsTr("It fits in one transfer now.");
             case "cancelled":
-                return qsTr("Stopped after round %1 of %2, as asked. %3").arg(d.round).arg(d.rounds).arg(d.moved);
+                return (d.rounds > 0 ? qsTr("Stopped after round %1 of %2, as asked. %3").arg(d.round).arg(d.rounds) : qsTr("Stopped after round %1, as asked. %2").arg(d.round)).arg(d.moved);
             case "cantfit":
                 return qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
             case "timeout":
@@ -92,6 +95,8 @@ ColumnLayout {
         readonly property string plan: {
             if (d.combining || !root.overLimit)
                 return "";
+            if (root.roundsNeeded === -2)
+                return qsTr("More than %1 rounds of Combine make this amount fit.").arg((root.limit.limitsByRound || []).length - 1);
             if (root.roundsNeeded < 0)
                 return qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
             return root.roundsNeeded === 1 ? qsTr("1 round of Combine makes this amount fit.") : qsTr("%1 rounds of Combine make this amount fit.").arg(root.roundsNeeded);
@@ -132,8 +137,8 @@ ColumnLayout {
         }
         LogosButton {
             objectName: "noteLimitCombineUntil"
-            visible: (root.overLimit && root.roundsNeeded > 1) || d.until && d.combining
-            text: d.combining && d.until ? qsTr("Combining %1 of %2…").arg(d.round).arg(d.rounds) : qsTr("Combine until it fits")
+            visible: (root.overLimit && (root.roundsNeeded > 1 || root.roundsNeeded === -2)) || d.until && d.combining
+            text: d.combining && d.until ? d.progress + "…" : qsTr("Combine until it fits")
             enabled: root.ready && !d.combining
             onClicked: root.combineUntilFitsRequested()
         }

@@ -231,14 +231,15 @@ class BlockchainBackend
     // {noteCount, maxOneTxLepta, limited}; it is re-read when that account's balance moves.
     // noteLimits[address].limitsByRound lists that limit now and after each further combine
     // round, simulated on the account's notes (CombinePlan.h), so a view can tell exactly how
-    // many rounds an amount needs.
+    // many rounds an amount needs; noteLimits[address].planComplete is false when the
+    // simulation stopped at 200 rounds, and its last entry is then not every note merged.
     // combineNotes merges the 32 largest notes with a transfer to the same account and
     // waits for its block. combineUntilFits repeats that, one block per round, until one
     // transfer can carry amountLepta; cancelCombine stops it after the current round. Any
     // round's error or timeout stops it too. combineState reports both:
     // {address, active, outcome: combined|fits|cancelled|cantfit|timeout|error, noteCount,
     //  error, limitBeforeLepta, limitAfterLepta, until, round, rounds, targetLepta,
-    //  startedAtMs, cancelRequested}.
+    //  startedAtMs, cancelRequested}. rounds is 0 while more are left than the plan simulated.
     PROP(QVariantMap noteLimits READONLY)
     PROP(QVariantMap combineState READONLY)
     SLOT(void watchNoteLimit(QString addressHex))

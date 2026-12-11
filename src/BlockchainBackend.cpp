@@ -4093,6 +4093,18 @@ void BlockchainBackend::bridgeDepositNote(const QString& noteId)
 
 // --- Note limit ---------------------------------------------------------------------
 
+namespace {
+// The combine plan updateNoteLimit published in noteLimits[address].
+combine_plan::Plan publishedPlan(const QVariantMap& limit)
+{
+    combine_plan::Plan plan;
+    for (const QVariant& v : limit.value(QStringLiteral("limitsByRound")).toList())
+        plan.limits.push_back(v.toString().toULongLong());
+    plan.complete = limit.value(QStringLiteral("planComplete"), true).toBool(); // none: kCantFit
+    return plan;
+}
+} // namespace
+
 std::optional<QList<QPair<QString, quint64>>> BlockchainBackend::readNotes(
     const QString& addressHex, QString* error)
 {
@@ -4120,10 +4132,11 @@ void BlockchainBackend::updateNoteLimit(const QString& addressHex)
     const quint64 maxOneTx = top > kFeeMarginLepta ? top - kFeeMarginLepta : 0;
 
     // The limit now and after each further combine round, simulated on these notes.
+    const combine_plan::Plan plan = combine_plan::limitsByRound(
+        std::vector<std::uint64_t>(values.cbegin(), values.cend()), kFeeMarginLepta,
+        kExpectedFeeLepta, kMaxTransferInputs);
     QStringList byRound;
-    for (const std::uint64_t v : combine_plan::limitsByRound(
-             std::vector<std::uint64_t>(values.cbegin(), values.cend()), kFeeMarginLepta,
-             kExpectedFeeLepta, kMaxTransferInputs))
+    for (const std::uint64_t v : plan.limits)
         byRound.append(QString::number(v));
 
     QVariantMap limits = noteLimits();
@@ -4132,6 +4145,7 @@ void BlockchainBackend::updateNoteLimit(const QString& addressHex)
         {QStringLiteral("maxOneTxLepta"), QString::number(maxOneTx)},
         {QStringLiteral("limited"), values.size() > kMaxTransferInputs},
         {QStringLiteral("limitsByRound"), byRound},
+        {QStringLiteral("planComplete"), plan.complete},
     });
     setNoteLimits(limits);
 }
@@ -4193,14 +4207,12 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
 
     m_watchedNoteLimits.insert(address);
     updateNoteLimit(address);
-    std::vector<std::uint64_t> plan;
-    for (const QVariant& v : noteLimits().value(address).toMap()
-                                 .value(QStringLiteral("limitsByRound")).toList())
-        plan.push_back(v.toString().toULongLong());
-    const int rounds = combine_plan::roundsToFit(plan, target);
-    m_combineLimitBefore = noteLimits().value(address).toMap()
-                               .value(QStringLiteral("maxOneTxLepta")).toString();
-    if (rounds < 0) {
+    const QVariantMap limit = noteLimits().value(address).toMap();
+    if (limit.isEmpty())
+        return result::toVariantMap(result::err(tr("Couldn't read this account's notes.")));
+    const int rounds = combine_plan::roundsToFit(publishedPlan(limit), target);
+    m_combineLimitBefore = limit.value(QStringLiteral("maxOneTxLepta")).toString();
+    if (rounds == combine_plan::kCantFit) {
         finishCombine(address, QStringLiteral("cantfit"));
         return result::toVariantMap(result::err(tr("Even with every note merged, one transfer can't carry that much.")));
     }
@@ -4212,7 +4224,7 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
     m_untilCancel = false;
     m_untilTarget = target;
     m_untilRound = 1;
-    m_untilRounds = rounds;
+    m_untilRounds = std::max(rounds, 0); // 0: more than the plan simulated
     m_untilStartedAtMs = QDateTime::currentMSecsSinceEpoch();
     m_untilLimitStart = m_combineLimitBefore;
     const QString error = startCombineRound(address);
@@ -4334,10 +4346,7 @@ bool BlockchainBackend::checkCombined()
         finishCombine(address, QStringLiteral("combined"));
         return true;
     }
-    std::vector<std::uint64_t> plan;
-    for (const QVariant& v : limit.value(QStringLiteral("limitsByRound")).toList())
-        plan.push_back(v.toString().toULongLong());
-    const int left = combine_plan::roundsToFit(plan, m_untilTarget);
+    const int left = combine_plan::roundsToFit(publishedPlan(limit), m_untilTarget);
     const auto decision = combine_plan::afterRound(
         "combined", m_untilCancel, limit.value(QStringLiteral("maxOneTxLepta")).toString().toULongLong(),
         m_untilTarget, left);
@@ -4346,7 +4355,8 @@ bool BlockchainBackend::checkCombined()
         return true;
     }
     ++m_untilRound;
-    m_untilRounds = m_untilRound - 1 + left; // re-planned from the notes as they are now
+    // Re-planned from the notes as they are now; 0 while more than the plan simulated.
+    m_untilRounds = left >= 0 ? m_untilRound - 1 + left : 0;
     const QString error = startCombineRound(address);
     if (!error.isEmpty() && error != QStringLiteral("fits"))
         return true; // startCombineRound already stopped the loop with the error

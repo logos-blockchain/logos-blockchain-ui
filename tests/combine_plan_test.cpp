@@ -25,17 +25,19 @@ int main()
     // Few notes: everything already fits; no rounds.
     {
         const std::vector<std::uint64_t> notes{500000000, 300000000};
-        const auto limits = limitsByRound(notes, fee, 0);
+        const auto plan = limitsByRound(notes, fee, 0);
+        const auto& limits = plan.limits;
         CHECK(limits.size() == 1);
         CHECK(limits[0] == 800000000 - fee);
-        CHECK(roundsToFit(limits, 700000000) == 0);
-        CHECK(roundsToFit(limits, 900000000) == -1); // more than the whole balance: can't fit
+        CHECK(roundsToFit(plan, 700000000) == 0);
+        CHECK(roundsToFit(plan, 900000000) == kCantFit); // more than the whole balance: can't fit
     }
 
     // 100 equal notes of 1000: limit grows by the next notes each round, exact count.
     {
         const std::vector<std::uint64_t> notes(100, 1000);
-        const auto limits = limitsByRound(notes, 0, 0);
+        const auto plan = limitsByRound(notes, 0, 0);
+        const auto& limits = plan.limits;
         // round 0: 32 notes = 32000. After round 1: one 32000 + 31 x 1000 = 63000, 69 notes left.
         CHECK(limits[0] == 32000);
         CHECK(limits[1] == 63000);
@@ -43,16 +45,17 @@ int main()
         // Round 3 leaves 7 notes (one 94000 + 6 x 1000): all fit, 100000 in one transfer.
         CHECK(limits.back() == 100000);
         CHECK(limits.size() == 4);
-        CHECK(roundsToFit(limits, 32000) == 0);
-        CHECK(roundsToFit(limits, 60000) == 1);
-        CHECK(roundsToFit(limits, 95000) == 3);
-        CHECK(roundsToFit(limits, 100001) == -1); // can't fit even with every note merged
+        CHECK(roundsToFit(plan, 32000) == 0);
+        CHECK(roundsToFit(plan, 60000) == 1);
+        CHECK(roundsToFit(plan, 95000) == 3);
+        CHECK(roundsToFit(plan, 100001) == kCantFit); // can't fit even with every note merged
     }
 
     // The fee margin comes off each round's limit and the merged note carries it forward.
     {
         const std::vector<std::uint64_t> notes(64, 1000);
-        const auto limits = limitsByRound(notes, 100, 0);
+        const auto plan = limitsByRound(notes, 100, 0);
+        const auto& limits = plan.limits;
         CHECK(limits[0] == 32000 - 100);
         CHECK(limits[1] == (31900 + 31 * 1000) - 100);
     }
@@ -65,21 +68,42 @@ int main()
         for (const auto& [count, value] : {std::pair<std::size_t, std::uint64_t>{950, 200000000},
                                            std::pair<std::size_t, std::uint64_t>{1000, 200000}}) {
             const std::vector<std::uint64_t> notes(count, value);
-            const auto limits = limitsByRound(notes, margin, roundFee);
+            const auto plan = limitsByRound(notes, margin, roundFee);
+            const auto& limits = plan.limits;
             const std::uint64_t rounds = limits.size() - 1;
             CHECK(limits.back() == count * value - rounds * roundFee - margin);
         }
         // A round's change note is the margin less the fee; the next round can spend it.
-        const auto limits = limitsByRound(std::vector<std::uint64_t>(64, 1000000), 100000, 10000);
+        const auto plan = limitsByRound(std::vector<std::uint64_t>(64, 1000000), 100000, 10000);
+        const auto& limits = plan.limits;
         CHECK(limits[1] == (32000000 - 100000) + 31 * 1000000 - 100000);
         CHECK(limits.back() == 64000000 - (limits.size() - 1) * 10000 - 100000);
+    }
+
+    // Cut short at maxRounds: the last entry isn't every note merged, so an amount above it
+    // needs more rounds (kBeyondPlan), not "can't fit". 7000 notes of 0.002 hold 14; after 200
+    // rounds one transfer carries ~12.26.
+    {
+        const auto plan = limitsByRound(std::vector<std::uint64_t>(7000, 2000000), 1000000, 10000);
+        CHECK(!plan.complete);
+        CHECK(plan.limits.size() == 201);
+        CHECK(plan.limits.back() < 13000000000ULL);
+        CHECK(roundsToFit(plan, 13000000000ULL) == kBeyondPlan);
+        CHECK(roundsToFit(plan, plan.limits[5]) == 5);
+        // A complete plan says can't fit only above everything merged.
+        const auto done = limitsByRound(std::vector<std::uint64_t>(100, 1000), 0, 0);
+        CHECK(done.complete);
+        CHECK(roundsToFit(done, 100000) == 3);
+        CHECK(roundsToFit(done, 100001) == kCantFit);
+        // Nothing read: no plan, and it fails closed as can't fit.
+        CHECK(roundsToFit(Plan{}, 1) == kCantFit);
     }
 
     // Unsorted input gives the same plan as sorted.
     {
         std::vector<std::uint64_t> a{5, 900, 3, 40000, 7, 12};
         std::vector<std::uint64_t> b{40000, 900, 12, 7, 5, 3};
-        CHECK(limitsByRound(a, 0, 0, 2) == limitsByRound(b, 0, 0, 2));
+        CHECK(limitsByRound(a, 0, 0, 2).limits == limitsByRound(b, 0, 0, 2).limits);
     }
 
     // The loop: a round error or timeout stops it, whatever else holds.
@@ -92,7 +116,11 @@ int main()
     CHECK(!afterRound("combined", true, 5, 10, 2).next);
     CHECK(afterRound("combined", true, 5, 10, 2).outcome == "cancelled");
     // Can't fit any more: stops and says so.
-    CHECK(afterRound("combined", false, 5, 10, -1).outcome == "cantfit");
+    CHECK(afterRound("combined", false, 5, 10, kCantFit).outcome == "cantfit");
+    // More rounds than the plan simulated: carries on (each round re-plans), never cantfit.
+    CHECK(afterRound("combined", false, 5, 10, kBeyondPlan).next);
+    CHECK(afterRound("combined", true, 5, 10, kBeyondPlan).outcome == "cancelled");
+    CHECK(afterRound("timeout", false, 5, 10, kBeyondPlan).outcome == "timeout");
     // Otherwise it carries on.
     CHECK(afterRound("combined", false, 5, 10, 2).next);
 
