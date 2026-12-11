@@ -102,7 +102,8 @@ ColumnLayout {
             if (root.roundsNeeded === -2)
                 return qsTr("More than %1 rounds of Combine make this amount fit.").arg((root.limit.limitsByRound || []).length - 1);
             if (root.roundsNeeded < 0)
-                return qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
+                // A loop that ended as cantfit says this already (d.message).
+                return root.combine.outcome === "cantfit" ? "" : qsTr("Even with every note merged, one transfer can carry at most %1.").arg(Units.format(root.mostEverLepta));
             return root.roundsNeeded === 1 ? qsTr("1 round of Combine makes this amount fit.") : qsTr("%1 rounds of Combine make this amount fit.").arg(root.roundsNeeded);
         }
     }
