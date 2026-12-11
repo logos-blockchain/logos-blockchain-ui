@@ -367,9 +367,13 @@ private:
     int m_untilRounds = 0;
     qint64 m_untilStartedAtMs = 0;
     QString m_untilLimitStart;       // the limit when the loop started, for "Up from"
-    // Sends one combining transfer for `address` and starts waiting for its block.
-    // Returns "" when the transfer was sent, else why it was not.
-    QString startCombineRound(const QString& address);
+    // Sends one combining transfer for `address` and starts waiting for its block. Never
+    // ends the combine itself: when the round isn't sent, the caller ends it, once.
+    struct RoundStart {
+        enum Kind { Sent, Fits, Failed } kind;
+        QString error; // why, when Failed
+    };
+    RoundStart startCombineRound(const QString& address);
     // Takes the address by value: callers pass m_combineAddress, which this clears first.
     void finishCombine(QString address, const QString& outcome, const QString& error = {});
     void publishCombineRunning(const QString& address);

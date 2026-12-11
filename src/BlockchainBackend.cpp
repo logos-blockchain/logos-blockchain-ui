@@ -4183,10 +4183,13 @@ QVariantMap BlockchainBackend::combineNotes(QString addressHex)
     const QString address = normalizeHex(addressHex);
     if (!m_combineAddress.isEmpty() || m_untilActive)
         return result::toVariantMap(result::err(tr("Already combining notes.")));
-    m_untilActive = false;
-    const QString error = startCombineRound(address);
-    if (!error.isEmpty() && error != QStringLiteral("fits"))
-        return result::toVariantMap(result::err(error));
+    const RoundStart start = startCombineRound(address);
+    if (start.kind == RoundStart::Fits)
+        finishCombine(address, QStringLiteral("fits"));
+    if (start.kind == RoundStart::Failed) {
+        finishCombine(address, QStringLiteral("error"), start.error);
+        return result::toVariantMap(result::err(start.error));
+    }
     return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
 }
 
@@ -4227,10 +4230,12 @@ QVariantMap BlockchainBackend::combineUntilFits(QString addressHex, QString amou
     m_untilRounds = std::max(rounds, 0); // 0: more than the plan simulated
     m_untilStartedAtMs = QDateTime::currentMSecsSinceEpoch();
     m_untilLimitStart = m_combineLimitBefore;
-    const QString error = startCombineRound(address);
-    if (!error.isEmpty()) {
-        finishCombine(address, QStringLiteral("error"), error);
-        return result::toVariantMap(result::err(error));
+    const RoundStart start = startCombineRound(address);
+    if (start.kind == RoundStart::Fits)
+        finishCombine(address, QStringLiteral("fits"));
+    if (start.kind == RoundStart::Failed) {
+        finishCombine(address, QStringLiteral("error"), start.error); // "Stopped at round 1: …"
+        return result::toVariantMap(result::err(start.error));
     }
     return result::toVariantMap(LogosResult{true, QVariant(), QVariant()});
 }
@@ -4287,7 +4292,7 @@ void BlockchainBackend::finishCombine(QString address, const QString& outcome,
     setCombineState(state);
 }
 
-QString BlockchainBackend::startCombineRound(const QString& address)
+BlockchainBackend::RoundStart BlockchainBackend::startCombineRound(const QString& address)
 {
     // Sized from the notes as they are now: a stale list can still hold notes that a
     // bridge or send has since spent, and the wallet would then reach for hundreds of
@@ -4296,20 +4301,15 @@ QString BlockchainBackend::startCombineRound(const QString& address)
     updateNoteLimit(address);
     const QVariantMap limit = noteLimits().value(address).toMap();
     m_combineLimitBefore = limit.value(QStringLiteral("maxOneTxLepta")).toString();
-    if (!limit.value(QStringLiteral("limited")).toBool()) {
-        finishCombine(address, QStringLiteral("fits"));
-        return QStringLiteral("fits");
-    }
+    if (!limit.value(QStringLiteral("limited")).toBool())
+        return {RoundStart::Fits, {}};
 
     const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
         BLOCKCHAIN_MODULE_NAME, "wallet_transfer_funds", address, QStringList{address}, address,
         m_combineLimitBefore, QString()));
-    if (!r.success) {
-        const QString error = r.error.toString().isEmpty() ? tr("The combining transfer failed.")
-                                                           : r.error.toString();
-        finishCombine(address, QStringLiteral("error"), error);
-        return error;
-    }
+    if (!r.success)
+        return {RoundStart::Failed, r.error.toString().isEmpty() ? tr("The combining transfer failed.")
+                                                                 : r.error.toString()};
     m_combineAddress = address;
     m_combineCountBefore = limit.value(QStringLiteral("noteCount")).toInt();
     m_combinePolls = 0;
@@ -4326,7 +4326,7 @@ QString BlockchainBackend::startCombineRound(const QString& address)
         });
     }
     m_combineTimer->start();
-    return {};
+    return {RoundStart::Sent, {}};
 }
 
 // True once the combining transfer is in a block: the note count has dropped by about
@@ -4357,9 +4357,10 @@ bool BlockchainBackend::checkCombined()
     ++m_untilRound;
     // Re-planned from the notes as they are now; 0 while more than the plan simulated.
     m_untilRounds = left >= 0 ? m_untilRound - 1 + left : 0;
-    const QString error = startCombineRound(address);
-    if (!error.isEmpty() && error != QStringLiteral("fits"))
-        return true; // startCombineRound already stopped the loop with the error
+    const RoundStart start = startCombineRound(address);
+    if (start.kind != RoundStart::Sent)
+        finishCombine(address, start.kind == RoundStart::Fits ? QStringLiteral("fits") : QStringLiteral("error"),
+                      start.error);
     return true;
 }
 
