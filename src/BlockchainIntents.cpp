@@ -130,6 +130,9 @@ void BlockchainIntents::take(const QString &dispatch, const QString &intent, con
             ? target.toMap(app)
             : QVariantMap{{QStringLiteral("source"), app}, {QStringLiteral("refused"), target.refusal}};
         handOff.insert(QStringLiteral("n"), ++m_handOffs);
+        if (!m_handOff.isEmpty())
+            qInfo().noquote() << "blockchain_ui:" << kBridge << "from" << m_handOff.value(QStringLiteral("source")).toString()
+                              << "replaced before the view showed it";
         m_handOff = handOff;
         emit bridgeHandOffChanged();
         qInfo().noquote() << "blockchain_ui:" << kBridge << "for" << requester
@@ -457,6 +460,7 @@ void BlockchainIntents::finishAsk(const QVariantMap &state)
 void BlockchainIntents::publishAsk(const QVariantMap &state)
 {
     QVariantMap s = state;
+    s.insert(QStringLiteral("instance"), m_instance);
     s.insert(QStringLiteral("n"), m_ask.number);
     m_askState = s;
     emit lezAccountAskChanged();

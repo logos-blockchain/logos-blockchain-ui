@@ -6,6 +6,7 @@
 #include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -82,9 +83,11 @@ public:
     // { request, requester } while one waits for the person, else empty.
     QVariantMap receiveAddressRequest() const { return m_pickShown; }
     // { n, source, accountId, accountIdHex, label, depositCode } or { n, source, refused }, until
-    // the view has taken it; else empty.
+    // the view has taken it; else empty. The latest wins: one the view hasn't taken yet is
+    // replaced by the next (a Bridge page fills in one recipient), though both were answered ok.
     QVariantMap bridgeHandOff() const { return m_handOff; }
-    // { n, state: asking|ok|refused|error, target?, refused?, error? }; empty before the first ask.
+    // { instance, n, state: asking|ok|refused|error, target?, refused?, error? }; empty before the
+    // first ask. `instance` is this backend's: one that came back counts `n` from 1 again.
     // `error` is intents_module's code (unavailable, not_declared, bad_request, cancelled, timeout,
     // failed), or unreachable when intents_module didn't answer the ask itself.
     QVariantMap lezAccountAsk() const { return m_askState; }
@@ -132,6 +135,10 @@ private:
     QVariantMap m_pickShown;
     QTimer m_pickExpiry;
     QElapsedTimer m_clock;
+
+    // Identifies this backend in lezAccountAsk, so the view tells a backend that came back from
+    // the one it was connected to.
+    const QString m_instance = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
     int m_handOffs = 0;
     QVariantMap m_handOff;

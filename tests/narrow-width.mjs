@@ -221,6 +221,25 @@ test("narrow width: at a phone's width the dialogs are bottom sheets, and fit", 
   }
 });
 
+// A sheet slides in. The request it shows can go (answered elsewhere, intents_module started
+// over) before the slide ends: the sheet goes with it, not left up for a request nobody waits for.
+test("narrow width: the account sheet closes when its request goes while it slides in", async (app) => {
+  const sliding = await view(app, `(function () {
+      receiveAddressDialog.ask("narrow-gone", "lez_wallet_ui")
+      const sliding = receiveAddressDialog.visible && !receiveAddressDialog.opened
+      root.showReceiveAddress()
+      return sliding
+  })()`);
+  try {
+    if (sliding !== true) throw new Error("the sheet didn't slide in: this case proves nothing");
+    await app.waitFor(async () => {
+      if (await view(app, "receiveAddressDialog.visible") !== false) throw new Error("still up");
+    }, { timeout: 3000, interval: 100, description: "the sheet to close" });
+  } finally {
+    await view(app, "receiveAddressDialog.dismiss()");
+  }
+});
+
 test("narrow width: widened again, the dialogs are not sheets", async (app) => {
   await narrow(app, 0);
   await view(app, `receiveAddressDialog.ask("narrow-3", "lez_wallet_ui")`);

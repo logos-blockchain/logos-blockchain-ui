@@ -45,9 +45,10 @@ Rectangle {
         property string note: ""
         property string channelCheck: ""
         property string channelCheckDetail: ""
-        // The lez.choose_deposit_account outcome last shown (backend.lezAccountAsk.n), and
-        // whether this view was connected to the backend before.
+        // The lez.choose_deposit_account outcome last shown (backend.lezAccountAsk.n), the
+        // backend that counted it (.instance), and whether this view was connected before.
         property int askShown: 0
+        property string askInstance: ""
         property bool connectedBefore: false
 
         readonly property string channel: root.backend ? String(root.backend.lezChannelId).toLowerCase() : ""
@@ -84,19 +85,25 @@ Rectangle {
         }
 
         // The ask's outcome the backend holds as the view is connected. One from before this view
-        // isn't shown; one that settled while the view wasn't connected is. A backend that came
-        // back counts its asks from 1 again.
+        // isn't shown; connected again, one that settled meanwhile is.
         function showHeldAsk(ask) {
-            const n = Number(ask.n || 0)
-            if (bridge.connectedBefore && n >= bridge.askShown)
+            if (bridge.connectedBefore) {
                 bridge.showAsk(ask)
-            else
-                bridge.askShown = n - (ask.state === "asking" ? 1 : 0)
+                return
+            }
             bridge.connectedBefore = true
+            bridge.askInstance = String(ask.instance || "")
+            bridge.askShown = Number(ask.n || 0) - (ask.state === "asking" ? 1 : 0)
         }
 
         // The ask's outcome, once per ask: `ask` is backend.lezAccountAsk.
         function showAsk(ask) {
+            // A backend that came back counts its asks from 1 again: none of them was shown.
+            const instance = String(ask.instance || "")
+            if (instance !== bridge.askInstance) {
+                bridge.askInstance = instance
+                bridge.askShown = 0
+            }
             const n = Number(ask.n || 0)
             const state = String(ask.state || "")
             if (n <= bridge.askShown || state === "" || state === "asking") return
@@ -176,11 +183,12 @@ Rectangle {
     function showReceiveAddress() {
         const request = root.backend ? root.backend.receiveAddressRequest : null
         const id = request ? String(request.request || "") : ""
+        // visible, not opened: opened is false while a sheet slides in.
         if (id.length > 0) {
-            if (!receiveAddressDialog.opened || receiveAddressDialog.requestId !== id)
+            if (!receiveAddressDialog.visible || receiveAddressDialog.requestId !== id)
                 receiveAddressDialog.ask(id, String(request.requester || ""))
         }
-        else if (receiveAddressDialog.opened)
+        else if (receiveAddressDialog.visible)
             receiveAddressDialog.dismiss()
     }
 

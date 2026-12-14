@@ -80,24 +80,32 @@ test("bridge: each lez.choose_deposit_account outcome shows once, in words", asy
 // meanwhile shows. One from before the view was first connected doesn't.
 test("bridge: ask outcomes show after the view is connected again", async (app) => {
   await viewReady(app);
-  // This view had shown ask 1000; the backend it is connected to again has asked nothing.
+  // This view has shown ask 1000 of a backend; the one it is connected to again has asked nothing.
   const restarted = await onView(app, `(function () {
       bridge.target = null; bridge.note = ""
-      bridge.askShown = 1000
+      bridge.showAsk({ instance: "the-backend-before", n: 1000, state: "error", error: "cancelled" })
       root.showIntentsHeld()
       bridge.showAsk({ n: 1, state: "error", error: "unreachable" })
       return bridge.note
   })()`);
   if (!/^Couldn't ask the other apps/.test(restarted)) throw new Error(`after the backend came back: "${restarted}"`);
+  // A backend that came back and has asked once already.
+  const asked = await onView(app, `(function () {
+      bridge.note = ""
+      bridge.showAsk({ instance: "the-backend-before", n: 1000, state: "error", error: "cancelled" })
+      bridge.showAsk({ instance: "the-backend-now", n: 1, state: "error", error: "unreachable" })
+      return bridge.note
+  })()`);
+  if (!/^Couldn't ask the other apps/.test(asked)) throw new Error(`the first ask of a backend that came back: "${asked}"`);
   const r = JSON.parse(await onView(app, `(function () {
       const out = {}
       // The same backend: ask 2 settled while the view wasn't connected.
       bridge.note = ""
-      bridge.showHeldAsk({ n: 2, state: "error", error: "unreachable" })
+      bridge.showHeldAsk({ instance: "the-backend-now", n: 2, state: "error", error: "unreachable" })
       out.meanwhile = bridge.note
       // A view connected for the first time: what the backend holds from before isn't shown.
       bridge.note = ""; bridge.connectedBefore = false
-      bridge.showHeldAsk({ n: 3, state: "error", error: "unreachable" })
+      bridge.showHeldAsk({ instance: "the-backend-now", n: 3, state: "error", error: "unreachable" })
       out.first = bridge.note
       out.firstShown = bridge.askShown
       bridge.connectedBefore = true

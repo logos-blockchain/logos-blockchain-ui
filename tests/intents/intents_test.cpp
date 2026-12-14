@@ -133,6 +133,21 @@ private slots:
         QCOMPARE(answers("d3"), 0);
     }
 
+    // Two before the view has taken either: both answered ok on arrival, and the view is given
+    // the latest, as a Bridge page fills in one recipient.
+    void theLatestBridgeHandOffWins() {
+        QCOMPARE(in->deliver("b1", "blockchain.bridge", target(kCode), "lez_wallet_ui_backend"), kTaken);
+        QCOMPARE(in->deliver("b2", "blockchain.bridge", target(kCode), "other_app"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(answers("b2"), 1, 2000);
+        QCOMPARE(answers("b1"), 1);
+        QVERIFY(answer("b1").ok);
+        QVERIFY(answer("b2").ok);
+        QCOMPARE(in->bridgeHandOff().value("source").toString(), QStringLiteral("other_app"));
+        const int n = in->bridgeHandOff().value("n").toInt();
+        in->takeBridgeHandOff(n);
+        QVERIFY(in->bridgeHandOff().isEmpty());
+    }
+
     // ---- blockchain.receive_address ----
 
     // On screen for the person, named by the asking app; the pick answers { address, label },
@@ -347,6 +362,21 @@ private slots:
     }
 
     // ---- lez.choose_deposit_account ----
+
+    // Every ask's state names this backend, so the view tells one that came back, counting its
+    // asks from 1 again, from the one it was connected to.
+    void anAsksStateNamesThisBackend() {
+        in->askLezAccount();
+        const QString mine = in->lezAccountAsk().value("instance").toString();
+        QVERIFY(!mine.isEmpty());
+        auto *otherPort = new FakePort;
+        auto *other = new BlockchainIntents(otherPort);
+        other->askLezAccount();
+        QCOMPARE(other->lezAccountAsk().value("n").toInt(), in->lezAccountAsk().value("n").toInt());
+        QVERIFY(other->lezAccountAsk().value("instance").toString() != mine);
+        delete otherPort;  // first, as in cleanup()
+        delete other;
+    }
 
     // Asked from the backend; the answer, checked as a hand-off is, reaches the view.
     void anAskReturnsTheAccount() {
