@@ -104,6 +104,40 @@ test("bridge: Review waits for the channel check", async (app) => {
   expectEqual(states.ok, true, "Review once the channel is found");
 });
 
+// A LEZ account sent without a label shows as its id: one long word, which word wrap can't
+// break. Beside Retry (a failed channel check) it used to run on under the button.
+test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
+  await viewReady(app);
+  // On screen: the Wallet tab's Bridge section, as a request opens it. A fresh user dir has
+  // no node config, so setup covers the tabs: closed as its Exit does.
+  await onView(app, `(function () {
+      root.closeSetup()
+      root.openBridge("test-layout", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${CHANNEL}" }, "test_app")
+      return true
+  })()`);
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeView", "visible") !== true) throw new Error("Bridge not on screen yet");
+  }, { timeout: 30000, interval: 300, description: "the Bridge section on screen" });
+  await onNamed(app, "bridgeAmount", `(function () {
+      root.nodeRunning = true
+      root.nodeOffReason = ""
+      root.target = { accountId: "${"ef".repeat(48)}", label: "", depositCode: "${DEPOSIT_CODE}", source: "test_app" }
+      root.targetNote = ""
+      root.channelCheck = "error"
+      return true
+  })()`);
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeRecheckChannel", "visible && width > 0") !== true) throw new Error("no Retry yet");
+  }, { timeout: 10000, interval: 200, description: "Retry beside the account" });
+  const name = JSON.parse(await onNamed(app, "bridgeToName", `JSON.stringify({ width: width,
+      natural: implicitWidth, painted: contentWidth, right: mapToItem(null, width, 0).x })`));
+  const retryLeft = await onNamed(app, "bridgeRecheckChannel", "mapToItem(null, 0, 0).x");
+  // The id must not fit on one line here, or this case proves nothing.
+  if (!(name.natural > name.width)) throw new Error(`the id fits on one line (${name.natural} of ${name.width} px)`);
+  if (name.painted > name.width + 0.5) throw new Error(`the id runs ${name.painted - name.width} px past its slot`);
+  if (name.right > retryLeft + 0.5) throw new Error(`the id's slot ends at ${name.right}, Retry starts at ${retryLeft}`);
+});
+
 const PICK = "cd".repeat(32);
 
 async function askForAddress(app, requestId, requester) {
