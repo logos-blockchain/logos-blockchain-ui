@@ -50,6 +50,12 @@ ColumnLayout {
         root.resultHash = "";
     }
 
+    // The last send's outcome is about the form as it was: any change, or a new send, clears it.
+    function clearResult() {
+        root.resultHash = "";
+        root.resultError = "";
+    }
+
     QtObject {
         id: d
 
@@ -62,8 +68,11 @@ ColumnLayout {
         property string pickedFrom: ""
         readonly property string fromAddress: transferFromCombo.selected
         readonly property string fromKey: d.fromAddress.toLowerCase().replace(/^0x/, "")
-        onFromAddressChanged: if (d.fromAddress.length > 0)
-            root.noteLimitWanted(d.fromAddress)
+        onFromAddressChanged: {
+            root.clearResult();
+            if (d.fromAddress.length > 0)
+                root.noteLimitWanted(d.fromAddress);
+        }
 
         // A recipient picked from your accounts shows in the field as
         // "Name · 8552fc20…87c02a", read-only, with a clear button; the full key is kept
@@ -72,8 +81,10 @@ ColumnLayout {
         readonly property string typedKey: String(transferToField.text || "").trim().toLowerCase().replace(/^0x/, "")
         readonly property string recipientKey: d.pickedAddress.length > 0 ? d.pickedAddress : d.typedKey
         readonly property bool recipientValid: /^[0-9a-f]{64}$/.test(d.recipientKey)
+        onRecipientKeyChanged: root.clearResult()
 
         readonly property string amountLepta: Units.toLepta(Units.normalizeInput(transferAmountField.text))
+        onAmountLeptaChanged: root.clearResult()
         // An unknown balance says nothing about affordability, so it must not read
         // as "insufficient".
         readonly property bool overBalance: /^[0-9]+$/.test(transferFromCombo.balance) && Units.compareLepta(d.amountLepta, transferFromCombo.balance) > 0
@@ -244,7 +255,10 @@ ColumnLayout {
             // the form would take the details and fail at the module.
             enabled: d.nodeReady && d.fromAddress.length > 0 && d.recipientValid && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit
             // Canonical tokens; the backend scales it to lepta.
-            onClicked: root.transferRequested(d.fromAddress, d.recipientKey, Units.normalizeInput(transferAmountField.text))
+            onClicked: {
+                root.clearResult();
+                root.transferRequested(d.fromAddress, d.recipientKey, Units.normalizeInput(transferAmountField.text));
+            }
         }
 
         LogosNotice {

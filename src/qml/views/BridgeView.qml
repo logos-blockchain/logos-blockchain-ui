@@ -167,7 +167,8 @@ ColumnLayout {
                     objectName: "bridgeToName"
                     Layout.fillWidth: true
                     visible: root.target !== null
-                    wrapMode: Text.WordWrap
+                    // With no label it is the account id: one long word, broken anywhere.
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     text: d.targetName
                 }
                 LogosButton {

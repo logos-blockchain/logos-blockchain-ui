@@ -37,6 +37,8 @@ AccountComboBox {
         required property var modelData
         required property int index
         width: root.width
+        // LogosItemDelegate is one line high; AccountSummary is two (name, then key).
+        implicitHeight: Math.max(36, row.implicitContentHeight + row.topPadding + row.bottomPadding)
         highlighted: root.highlightedIndex === row.index
         contentItem: AccountSummary {
             keyName: row.modelData.name || ""
