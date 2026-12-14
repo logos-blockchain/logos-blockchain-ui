@@ -36,16 +36,13 @@ const pastTheEdge = (top = "root", edge = "root") => `(function () {
   var out = [], edgeItem = ${edge};
   function name(it) { return (it.objectName ? it.objectName + " " : "") + String(it).replace(/\\(0x.*$/, "").replace(/_QMLTYPE_\\d+/, ""); }
   function isText(it) { return it.textFormat !== undefined && it.contentWidth !== undefined && it.flickableDirection === undefined; }
-  function walk(it, limit, box, inNotice) {
+  function walk(it, limit, box) {
     if (!it || !it.visible || it.width <= 0 || it.opacity === 0) return;
     if (String(it).indexOf("QQuickItem(") === 0 && it.children.length === 0) return;
     var right = it.mapToItem(edgeItem, 0, 0).x + it.width;
     if (right > limit + 1) { out.push(name(it) + " to " + Math.round(right) + " past " + box + " at " + Math.round(limit)); return; }
-    // A LogosNotice wraps its title and message at words only, so a hash or an account id in
-    // one runs past it at a phone's width (a design-system gap, logos-design-system: LogosNotice
-    // title and message should break a word that doesn't fit). Its box is still checked.
-    inNotice = inNotice || String(it).indexOf("LogosNotice") === 0;
-    if (!inNotice && isText(it) && it.text.length > 0 && (it.elide === undefined || it.elide === 0) && it.contentWidth > it.width + 1) {
+    // Unless it elides: 3 is Text.ElideNone.
+    if (isText(it) && it.text.length > 0 && (it.elide === undefined || it.elide === 3) && it.contentWidth > it.width + 1) {
       out.push(name(it) + " " + JSON.stringify(String(it.text).slice(0, 40)) + " runs " + Math.round(it.contentWidth - it.width) + " px past its box");
       return;
     }
@@ -53,9 +50,9 @@ const pastTheEdge = (top = "root", edge = "root") => `(function () {
     if (String(it).indexOf("LogosTabBar") === 0) return;
     var bordered = it.border !== undefined && it.border.width > 0;
     for (var i = 0; i < it.children.length; i++)
-      walk(it.children[i], bordered ? right : limit, bordered ? name(it) : box, inNotice);
+      walk(it.children[i], bordered ? right : limit, bordered ? name(it) : box);
   }
-  walk(${top}, edgeItem.width, "the edge", false);
+  walk(${top}, edgeItem.width, "the edge");
   return JSON.stringify(out);
 })()`;
 

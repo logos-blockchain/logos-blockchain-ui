@@ -61,6 +61,13 @@ ColumnLayout {
     QtObject {
         id: d
 
+        // An id or hash (one word, longer than 16) as its first 8 and last 6: a LogosNotice
+        // wraps at words only, so the whole one runs past it on a phone.
+        function shortId(s) {
+            s = String(s || "");
+            return s.length > 16 && !/\s/.test(s) ? s.slice(0, 8) + "…" + s.slice(-6) : s;
+        }
+
         // Running AND caught up: nodeOffReason is empty only then. A node still catching
         // up reports zero balances and may put a transaction on a branch that loses (the
         // 12-01 deposit), so the whole form waits for this.
@@ -278,7 +285,7 @@ ColumnLayout {
             readonly property bool sent: root.resultHash.length > 0
             severity: sent ? LogosNotice.Success : LogosNotice.Error
             title: sent ? qsTr("Transaction sent") : qsTr("Transfer failed")
-            message: sent ? root.resultHash : root.resultError
+            message: sent ? d.shortId(root.resultHash) : root.resultError
             shown: sent || root.resultError.length > 0
             closable: false
             actions: [

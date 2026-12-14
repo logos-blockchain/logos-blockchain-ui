@@ -55,6 +55,13 @@ ColumnLayout {
     QtObject {
         id: d
 
+        // An id or hash (one word, longer than 16) as its first 8 and last 6: a LogosNotice
+        // wraps at words only, so the whole one runs past it on a phone.
+        function shortId(s) {
+            s = String(s || "");
+            return s.length > 16 && !/\s/.test(s) ? s.slice(0, 8) + "…" + s.slice(-6) : s;
+        }
+
         // Running AND caught up: nodeOffReason is empty only then. A node still catching
         // up reports zero balances and may put a transaction on a branch that loses (the
         // 12-01 deposit), so the whole form waits for this.
@@ -273,7 +280,7 @@ ColumnLayout {
             shown: d.bridging
             severity: LogosNotice.Info
             closable: false
-            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(String(root.bridgeState.to || ""))
+            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(d.shortId(root.bridgeState.to))
             message: d.stepText + "  " + qsTr("You can leave this page; keep Basecamp open until it's deposited.")
         }
 
@@ -285,7 +292,7 @@ ColumnLayout {
             shown: d.step === "done" || d.step === "failed"
             severity: sent ? LogosNotice.Success : LogosNotice.Error
             title: sent ? qsTr("Deposit submitted. LEZ usually credits it within minutes; it's final after about 10 hours.") : qsTr("Bridge failed")
-            message: sent ? String(root.bridgeState.hash || "") : String(root.bridgeState.error || "")
+            message: sent ? d.shortId(root.bridgeState.hash) : String(root.bridgeState.error || "")
             closable: false
             actions: [
                 LogosCopyButton {
