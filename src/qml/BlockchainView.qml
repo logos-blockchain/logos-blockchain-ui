@@ -386,11 +386,8 @@ Rectangle {
             if (root.backend.status === BlockchainBackend.Stopped
                     || root.backend.status === BlockchainBackend.Error)
                 configUpgradeDialog.rearm()
-            if (root.backend.status === BlockchainBackend.Running) {
+            if (root.backend.status === BlockchainBackend.Running)
                 _d.captureConfigBaseline()
-                // A switch failure belongs to the run it happened in.
-                _d.autoClaimMessage = ""
-            }
         }
     }
 
@@ -532,6 +529,26 @@ Rectangle {
         }
     }
 
+    // Whether the node should be mining, from the user's wish and the plan (#116).
+    MiningController {
+        id: miningController
+        plan: root.backend ? root.backend.miningPlan : ({})
+        miningActive: opPage.miningActive
+        powStatusKnown: root.backend ? root.backend.powStatusKnown : false
+        claimTargets: root.backend ? root.backend.powClaimTargets : []
+        accounts: root.backend ? root.backend.accountRows : []
+        stakeLepta: root.backend ? root.backend.stakeTotal : ""
+        claimsModel: root.miningClaimsModel
+        timeInfoJson: monitor.timeInfoJson
+        onPlanChangeRequested: function(changes) {
+            if (!root.backend)
+                return
+            logos.watch(root.backend.changeMiningPlan(changes),
+                function (r) { if (!r.success) _d.miningError = _d.errorText(r.error) },
+                function (e) { _d.miningError = _d.errorText(e) })
+        }
+    }
+
     QtObject {
         id: _d
 
@@ -542,8 +559,6 @@ Rectangle {
         property bool claimBusy: false
         property bool claimSuccess: false
         property string claimMessage: ""
-        // The auto-claim switch's own failures; manual claim keeps claimMessage.
-        property string autoClaimMessage: ""
 
         // Whether the open wizard run is creating a second node rather than
         // configuring the current one.
@@ -578,26 +593,6 @@ Rectangle {
         // Page 0 is setup, page 1 is the node. Derived, never assigned — see
         // root.setupOpen for the two events that move it.
         readonly property int currentPage: root.setupOpen ? 0 : 1
-
-        // Runtime override on the node's own default — nothing is written to the
-        // config, so this is undone by a node restart rather than by editing the
-        // targets back in.
-        function setAutoClaim(enabled) {
-            if (!root.backend)
-                return
-            _d.autoClaimMessage = ""
-            logos.watch(
-                enabled ? root.backend.powStartAutoClaim() : root.backend.powStopAutoClaim(),
-                function(result) {
-                    if (!result.success) {
-                        _d.autoClaimMessage = enabled
-                            ? qsTr("Could not turn auto-claim on: %1").arg(_d.errorText(result.error))
-                            : qsTr("Could not turn auto-claim off: %1").arg(_d.errorText(result.error))
-                    }
-                },
-                function(error) { _d.autoClaimMessage = _d.errorText(error) }
-            )
-        }
 
         function saveAutoClaimTargets(targets) {
             if (!root.backend)
@@ -806,40 +801,27 @@ Rectangle {
                     Layout.fillWidth: header.stacked
                     spacing: Theme.spacing.medium
 
+                    // Mining pays PoW rewards into the leader's funding key, which
+                    // is what PoS stakes from — so this is how a fresh node funds
+                    // itself. Secondary next to the node control: starting the node
+                    // is still the primary action on this header.
+                    // Start/stop is the user's wish; MiningController turns it into
+                    // mining at the right times (catching up, schedule, goal).
                     LogosButton {
                         id: fundMiningButton
                         objectName: "fundMiningButton"
                         Layout.fillWidth: header.stacked
                         Layout.preferredWidth: header.stacked ? 1 : -1
-                        text: opPage.miningActive ? qsTr("Stop Mining") : qsTr("Fund")
-                        // Mining against a chain we haven't caught up with burns CPU
-                        // for nothing: a ticket is anchored to a recent block hash
-                        // and expires outside the acceptance window. Stopping stays
-                        // available either way — a node that falls behind while
-                        // mining must not trap the user with the CPU still pinned.
-                        enabled: opPage.nodeRunning && (opPage.miningActive || monitor.synced)
-                        // The one thing the button cannot say for itself. The
-                        // prototype assumed mining stopped at a funding target; this
-                        // build has no target and does not stop. What that costs is
-                        // spelled out on the Mining tab rather than crammed in here.
+                        text: miningController.buttonText
+                        enabled: opPage.nodeRunning || miningController.wanted
                         LogosToolTip {
-                            text: qsTr("Mining runs until you stop it")
+                            text: miningController.buttonTip
                             placement: LogosToolTip.Placement.Bottom
                             visible: fundMiningButton.hovered
                         }
                         onClicked: {
-                            if (!root.backend)
-                                return
                             _d.miningError = ""
-                            logos.watch(
-                                opPage.miningActive ? root.backend.powStopMining()
-                                              : root.backend.powStartMining(),
-                                function(result) {
-                                    if (!result.success)
-                                        _d.miningError = _d.errorText(result.error)
-                                },
-                                function(error) { _d.miningError = _d.errorText(error) }
-                            )
+                            miningController.setWanted(!miningController.wanted)
                         }
                     }
 
@@ -1185,6 +1167,9 @@ Rectangle {
                         nodeOffReason: root.nodeOffReason
                         timeInfoJson: monitor.timeInfoJson
                         accounts: root.backend ? root.backend.accountRows : []
+                        controller: miningController
+                        stakeNoteCount: root.backend ? root.backend.stakeNoteCount : 0
+                        stakeAddresses: root.backend ? root.backend.stakeAddresses : []
 
                         claimableTickets: root.backend ? root.backend.claimableTickets : 0
                         soonestExpirySlots: root.backend ? root.backend.soonestExpirySlots : -1
@@ -1198,21 +1183,17 @@ Rectangle {
                         powRewardsEnabled: root.backend ? root.backend.powRewardsEnabled : false
                         autoClaimArmed: root.backend ? root.backend.autoClaimArmed : false
                         autoClaimSelfDisarmed: root.backend ? root.backend.autoClaimSelfDisarmed : false
-                        autoClaimTick: root.backend ? root.backend.autoClaimTick : 0
-                        autoClaimTickUnit: root.backend ? root.backend.autoClaimTickUnit : ""
                         claimTargets: root.backend ? root.backend.powClaimTargets : []
                         accountBalances: root.backend ? root.backend.accountBalances : ({})
 
                         claimBusy: _d.claimBusy
                         claimSuccess: _d.claimSuccess
                         claimMessage: _d.claimMessage
-                        autoClaimMessage: _d.autoClaimMessage
 
                         onClaimRequested: function(addressHex) { _d.claimPowRewards(addressHex) }
                         onAutoClaimTargetsSaveRequested: function(targets) {
                             _d.saveAutoClaimTargets(targets)
                         }
-                        onAutoClaimToggled: function(enabled) { _d.setAutoClaim(enabled) }
                         onHistoryPendingOnlyChanged: function(pendingOnly) {
                             if (root.backend)
                                 root.backend.setMiningHistoryFilter(pendingOnly ? 1 : 0)
