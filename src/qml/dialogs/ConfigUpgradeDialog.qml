@@ -116,7 +116,6 @@ LogosWarningDialog {
     onConfigStateChanged: d.dismissed = false
 
     parent: d.hostOverlay
-    anchors.centerIn: parent
 
     visible: d.shouldShow && !d.dismissed
     modal: true
