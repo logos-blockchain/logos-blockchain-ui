@@ -233,6 +233,8 @@ class BlockchainBackend
     // round, simulated on the account's notes (CombinePlan.h), so a view can tell exactly how
     // many rounds an amount needs; noteLimits[address].planComplete is false when the
     // simulation stopped at 200 rounds, and its last entry is then not every note merged.
+    // noteLimits[address].ceilingLepta is the notes' total less the fee margin: no number of
+    // rounds makes one transfer carry more, so above it an amount can't fit, cut short or not.
     // combineNotes merges the 32 largest notes with a transfer to the same account and
     // waits for its block. combineUntilFits repeats that, one block per round, until one
     // transfer can carry amountLepta; cancelCombine stops it after the current round. Any

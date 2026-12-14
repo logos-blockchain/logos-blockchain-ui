@@ -90,6 +90,15 @@ int main()
         CHECK(plan.limits.back() < 13000000000ULL);
         CHECK(roundsToFit(plan, 13000000000ULL) == kBeyondPlan);
         CHECK(roundsToFit(plan, plan.limits[5]) == 5);
+        // Above the notes' total less the margin no number of rounds helps: can't fit, even
+        // cut short. 20 entered on an account holding 14 used to start the loop, which ran
+        // 33 rounds before its plan completed and it stopped as cantfit.
+        CHECK(plan.ceiling == 14000000000ULL - 1000000);
+        CHECK(roundsToFit(plan, 20000000000ULL) == kCantFit);
+        CHECK(roundsToFit(plan, plan.ceiling + 1) == kCantFit);
+        CHECK(roundsToFit(plan, plan.ceiling) == kBeyondPlan);
+        CHECK(afterRound("combined", false, plan.limits[0], 20000000000ULL,
+                         roundsToFit(plan, 20000000000ULL)).outcome == "cantfit");
         // A complete plan says can't fit only above everything merged.
         const auto done = limitsByRound(std::vector<std::uint64_t>(100, 1000), 0, 0);
         CHECK(done.complete);

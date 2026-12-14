@@ -25,6 +25,9 @@ namespace combine_plan {
 struct Plan {
     std::vector<std::uint64_t> limits;
     bool complete = true;
+    // The notes' total less the fee margin. No number of rounds makes one transfer carry
+    // more, so above it an amount can't fit even when the plan is cut short.
+    std::uint64_t ceiling = 0;
 };
 
 inline Plan limitsByRound(std::vector<std::uint64_t> notes, std::uint64_t feeMargin,
@@ -32,6 +35,10 @@ inline Plan limitsByRound(std::vector<std::uint64_t> notes, std::uint64_t feeMar
 {
     std::sort(notes.begin(), notes.end(), std::greater<std::uint64_t>());
     Plan plan;
+    std::uint64_t total = 0;
+    for (const std::uint64_t note : notes)
+        total += note;
+    plan.ceiling = total > feeMargin ? total - feeMargin : 0;
     for (int round = 0;; ++round) {
         const std::size_t take = std::min<std::size_t>(notes.size(), std::size_t(maxInputs));
         std::uint64_t top = 0;
@@ -58,17 +65,17 @@ inline Plan limitsByRound(std::vector<std::uint64_t> notes, std::uint64_t feeMar
 }
 
 // roundsToFit when the amount doesn't fit in any round of the plan.
-inline constexpr int kCantFit = -1;    // not even with every note merged (a complete plan)
+inline constexpr int kCantFit = -1;    // not even with every note merged
 inline constexpr int kBeyondPlan = -2; // more rounds than the plan simulated (cut short)
 
 // Rounds needed before one transfer can carry `amount`: 0 if it already can, else
-// kCantFit or kBeyondPlan.
+// kCantFit or kBeyondPlan (cut short, and not above the ceiling).
 inline int roundsToFit(const Plan& plan, std::uint64_t amount)
 {
     for (std::size_t k = 0; k < plan.limits.size(); ++k)
         if (plan.limits[k] >= amount)
             return int(k);
-    return plan.complete ? kCantFit : kBeyondPlan;
+    return !plan.complete && amount <= plan.ceiling ? kBeyondPlan : kCantFit;
 }
 
 // "Combine until it fits": what to do when a round has ended.

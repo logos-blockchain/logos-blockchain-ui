@@ -4106,6 +4106,7 @@ combine_plan::Plan publishedPlan(const QVariantMap& limit)
     for (const QVariant& v : limit.value(QStringLiteral("limitsByRound")).toList())
         plan.limits.push_back(v.toString().toULongLong());
     plan.complete = limit.value(QStringLiteral("planComplete"), true).toBool(); // none: kCantFit
+    plan.ceiling = limit.value(QStringLiteral("ceilingLepta")).toString().toULongLong();
     return plan;
 }
 } // namespace
@@ -4151,6 +4152,7 @@ bool BlockchainBackend::updateNoteLimit(const QString& addressHex)
         {QStringLiteral("limited"), values.size() > kMaxTransferInputs},
         {QStringLiteral("limitsByRound"), byRound},
         {QStringLiteral("planComplete"), plan.complete},
+        {QStringLiteral("ceilingLepta"), QString::number(plan.ceiling)},
     });
     setNoteLimits(limits);
     return true;

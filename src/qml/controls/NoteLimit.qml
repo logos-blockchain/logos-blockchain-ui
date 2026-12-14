@@ -36,7 +36,8 @@ ColumnLayout {
     readonly property bool overLimit: root.limited && root.amountLepta.length > 0 && Units.compareLepta(root.amountLepta, root.maxOneTxLepta) > 0
     // Combine rounds the amount needs, from the backend's simulation on this account's notes
     // (limit.limitsByRound): 0 fits now, -1 can't fit even with every note merged, -2 needs
-    // more rounds than the simulation ran (limit.planComplete false).
+    // more rounds than the simulation ran (limit.planComplete false, and not above
+    // limit.ceilingLepta, more than any number of rounds makes one transfer carry).
     readonly property int roundsNeeded: {
         const plan = root.limit.limitsByRound || [];
         if (root.amountLepta.length === 0 || plan.length === 0)
@@ -44,10 +45,16 @@ ColumnLayout {
         for (let k = 0; k < plan.length; ++k)
             if (Units.compareLepta(String(plan[k]), root.amountLepta) >= 0)
                 return k;
-        return root.limit.planComplete === false ? -2 : -1;
+        if (root.limit.planComplete !== false)
+            return -1;
+        const ceiling = String(root.limit.ceilingLepta || "");
+        return ceiling.length > 0 && Units.compareLepta(root.amountLepta, ceiling) > 0 ? -1 : -2;
     }
+    // A plan cut short doesn't reach every note merged: its ceiling bounds it instead.
     readonly property string mostEverLepta: {
         const plan = root.limit.limitsByRound || [];
+        if (root.limit.planComplete === false && root.limit.ceilingLepta)
+            return String(root.limit.ceilingLepta);
         return plan.length > 0 ? String(plan[plan.length - 1]) : "";
     }
 

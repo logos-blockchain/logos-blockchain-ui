@@ -36,7 +36,8 @@ async function show(app, { limit, combine = {}, amountLepta, other = false }) {
       root.combine = ${JSON.stringify(combine)}
       root.amountLepta = "${amountLepta}"
       root.otherAccountCombining = ${other}
-      const r = JSON.stringify({ plan: d.plan, message: d.message, roundsNeeded: root.roundsNeeded })
+      const r = JSON.stringify({ plan: d.plan, message: d.message, roundsNeeded: root.roundsNeeded,
+                                 mostEver: root.mostEverLepta })
       root.limit = ({}); root.combine = ({}); root.amountLepta = ""; root.otherAccountCombining = false
       return r
   })()`));
@@ -44,9 +45,11 @@ async function show(app, { limit, combine = {}, amountLepta, other = false }) {
 
 // 40 notes: one transfer carries 1000 now, 2000 with every note merged.
 const COMPLETE = { limited: true, noteCount: 40, maxOneTxLepta: "1000", limitsByRound: ["1000", "2000"], planComplete: true };
-// Cut short: 200 rounds simulated, not every note merged.
+// Cut short: 200 rounds simulated, not every note merged. ceilingLepta: the notes' total less
+// the fee margin.
 const CUT_SHORT = { limited: true, noteCount: 7000, maxOneTxLepta: "1000",
-                    limitsByRound: Array.from({ length: 201 }, (_, k) => String(1000 + k)), planComplete: false };
+                    limitsByRound: Array.from({ length: 201 }, (_, k) => String(1000 + k)), planComplete: false,
+                    ceilingLepta: "1000000" };
 
 test("note limit: after a loop ends as cantfit, the sentence shows once", async (app) => {
   await noteLimitReady(app);
@@ -66,6 +69,23 @@ test("note limit: a plan cut short says more than 200 rounds, not can't fit", as
   expectEqual(r.plan, "More than 200 rounds of Combine make this amount fit.", "the plan line");
   // The same amount on a complete plan can't fit.
   expectEqual((await show(app, { limit: COMPLETE, amountLepta: "999999" })).roundsNeeded, -1, "rounds needed, complete plan");
+});
+
+// More than the notes hold, on an account with thousands of notes, read as "more than 200 rounds"
+// and Combine until it fits was offered: no number of rounds fits it.
+test("note limit: above what every note merged could carry, a plan cut short says can't fit", async (app) => {
+  await noteLimitReady(app);
+  const over = await show(app, { limit: CUT_SHORT, amountLepta: "1000001" });
+  expectEqual(over.roundsNeeded, -1, "rounds needed above the ceiling");
+  expectEqual(over.mostEver, "1000000", "what every note merged can carry at most");
+  if (!/^Even with every note merged/.test(over.plan)) throw new Error(`no can't-fit line: ${over.plan}`);
+  // At the ceiling more rounds may still make it fit.
+  expectEqual((await show(app, { limit: CUT_SHORT, amountLepta: "1000000" })).roundsNeeded, -2, "rounds needed at the ceiling");
+  // A backend that doesn't publish the ceiling: as before, more rounds.
+  const { ceilingLepta, ...noCeiling } = CUT_SHORT;
+  const old = await show(app, { limit: noCeiling, amountLepta: "1000001" });
+  expectEqual(old.roundsNeeded, -2, "rounds needed without a ceiling");
+  expectEqual(old.mostEver, "1200", "the most-ever figure without a ceiling");
 });
 
 test("note limit: Combine is greyed while another account combines", async (app) => {
