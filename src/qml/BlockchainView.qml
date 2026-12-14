@@ -1109,6 +1109,13 @@ Rectangle {
                         if (!root.backend) return
                         logos.watch(root.backend.combineNotes(addressHex), function () {}, function () {})
                     }
+                    onCombineUntilFitsRequested: function(addressHex, amountLepta) {
+                        if (!root.backend) return
+                        logos.watch(root.backend.combineUntilFits(addressHex, amountLepta), function () {}, function () {})
+                    }
+                    onCancelCombineRequested: {
+                        if (root.backend) root.backend.cancelCombine()
+                    }
                     onChooseLezAccountRequested: bridge.choose()
                     onChannelRecheckRequested: bridge.checkChannel()
                     onBridgeRequested: function(fromKeyHex, amount, depositCode, toLabel) {

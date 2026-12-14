@@ -47,6 +47,8 @@ LogosSections {
     signal copyToClipboard(string text)
     signal noteLimitWanted(string addressHex)
     signal combineRequested(string addressHex)
+    signal combineUntilFitsRequested(string addressHex, string amountLepta)
+    signal cancelCombineRequested()
     signal chooseLezAccountRequested()
     signal channelRecheckRequested()
     signal bridgeRequested(string fromKeyHex, string amount, string depositCode, string toLabel)
@@ -110,6 +112,8 @@ LogosSections {
             onCopyToClipboard: (text) => root.copyToClipboard(text)
             onNoteLimitWanted: (addressHex) => root.noteLimitWanted(addressHex)
             onCombineRequested: (addressHex) => root.combineRequested(addressHex)
+            onCombineUntilFitsRequested: (addressHex, amountLepta) => root.combineUntilFitsRequested(addressHex, amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         // Bridge to LEZ, apart from Transfer: its own flow (an intent, a deposit,
@@ -136,6 +140,8 @@ LogosSections {
                 root.bridgeRequested(fromKeyHex, amount, depositCode, toLabel)
             onNoteLimitWanted: (addressHex) => root.noteLimitWanted(addressHex)
             onCombineRequested: (addressHex) => root.combineRequested(addressHex)
+            onCombineUntilFitsRequested: (addressHex, amountLepta) => root.combineUntilFitsRequested(addressHex, amountLepta)
+            onCancelCombineRequested: root.cancelCombineRequested()
         }
 
         ChannelDepositView {

@@ -22,16 +22,29 @@
   };
 
   outputs = inputs@{ logos-module-builder, ... }:
-    logos-module-builder.lib.mkLogosQmlModule {
-      src = ./.;
-      configFile = ./metadata.json;
-      flakeInputs = inputs;
+    let
+      module = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./.;
+        configFile = ./metadata.json;
+        flakeInputs = inputs;
 
-      # This module does not cross-build to Windows.
-      excludeSystems = [ "x86_64-windows" ];
+        # This module does not cross-build to Windows.
+        excludeSystems = [ "x86_64-windows" ];
 
-      externalLibInputs = {
-        process_stats = inputs.process-stats;
+        externalLibInputs = {
+          process_stats = inputs.process-stats;
+        };
       };
+    in
+    module // {
+      # `nix flake check`: the plain C++ unit tests (tests/run-unit.sh), on every system
+      # the module builds for.
+      checks = builtins.mapAttrs (system: _: (module.checks.${system} or { }) // {
+        unit = logos-module-builder.inputs.nixpkgs.legacyPackages.${system}.runCommandCC
+          "blockchain_ui-unit-tests" { } ''
+            bash ${./.}/tests/run-unit.sh
+            touch $out
+          '';
+      }) module.packages;
     };
 }
