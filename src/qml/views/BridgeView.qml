@@ -123,121 +123,136 @@ ColumnLayout {
     }
 
     // From, To and Amount, centred and capped so the form doesn't stretch across a
-    // wide window (the LEZ app's Send uses the same width).
+    // wide window (the LEZ app's Send uses the same width). It scrolls on a short window,
+    // and is never taller than the form, so the progress below stays in view.
+    LogosScrollView {
+        id: formScroll
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.maximumHeight: form.implicitHeight
+
+        ColumnLayout {
+            id: form
+            readonly property int maxWidth: 560
+            x: (formScroll.availableWidth - width) / 2
+            width: Math.min(form.maxWidth, formScroll.availableWidth)
+            spacing: Theme.spacing.large
+            // Inert until the node can answer; the notice above says why.
+            enabled: d.nodeReady
+
+            LogosFormField {
+                Layout.fillWidth: true
+                label: qsTr("From")
+
+                FromAccountPicker {
+                    id: fromPicker
+                    objectName: "bridgeFromCombo"
+                    model: root.accountRows
+                    balances: root.accountBalances
+                    ready: d.nodeReady
+                    address: d.pickedFrom
+                    onPicked: function (address) {
+                        d.pickedFrom = address;
+                    }
+                }
+            }
+
+            LogosFormField {
+                objectName: "bridgeToField"
+                Layout.fillWidth: true
+                label: qsTr("To")
+                // Who filled the recipient in, and whether this version's channel is on this
+                // network; a refused request or a failed check is the error.
+                help: root.target ? d.targetSource + ". " + d.channelText : ""
+                error: root.targetNote.length > 0 ? root.targetNote : (root.channelCheck === "missing" || root.channelCheck === "error") ? d.channelText : ""
+
+                RowLayout {
+                    spacing: Theme.spacing.small
+                    // Until an account is chosen, the button alone, full width.
+                    LogosText {
+                        objectName: "bridgeToName"
+                        Layout.fillWidth: true
+                        visible: root.target !== null
+                        // With no label it is the account id: one long word, broken anywhere.
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        text: d.targetName
+                    }
+                    LogosButton {
+                        objectName: "bridgeRecheckChannel"
+                        visible: root.target !== null && root.channelCheck === "error"
+                        text: qsTr("Retry")
+                        onClicked: root.channelRecheckRequested()
+                    }
+                    LogosButton {
+                        objectName: "chooseLezAccount"
+                        Layout.fillWidth: root.target === null
+                        text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
+                        enabled: !d.bridging
+                        onClicked: root.chooseAccountRequested()
+                    }
+                }
+            }
+
+            LogosFormField {
+                Layout.fillWidth: true
+                label: qsTr("Amount")
+                help: d.nodeReady && Units.format(fromPicker.balance).length > 0 ? qsTr("%1 available").arg(Units.format(fromPicker.balance)) : ""
+                error: d.overBalance ? qsTr("More than this account holds.") : ""
+
+                LogosTextField {
+                    id: amountField
+                    objectName: "bridgeAmount"
+                    rightPadding: unitLabel.width + 2 * Theme.spacing.medium
+                    placeholderText: "0" + Qt.locale().decimalPoint + "00"
+                    validator: RegularExpressionValidator {
+                        regularExpression: Units.inputRegExp(Qt.locale())
+                    }
+
+                    LogosText {
+                        id: unitLabel
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.medium
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Units.SYMBOL
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                }
+            }
+
+            NoteLimit {
+                id: noteLimit
+                Layout.fillWidth: true
+                limit: root.noteLimits[d.fromKey] || ({})
+                combine: String(root.combineState.address || "") === d.fromKey ? root.combineState : ({})
+                otherAccountCombining: !!root.combineState.active && String(root.combineState.address || "") !== d.fromKey
+                amountLepta: d.amountLepta
+                ready: d.nodeReady
+                onCombineRequested: root.combineRequested(d.fromAddress)
+                onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
+                onCancelCombineRequested: root.cancelCombineRequested()
+            }
+
+            LogosButton {
+                objectName: "reviewBridge"
+                Layout.fillWidth: true
+                variant: LogosButton.Variant.Primary
+                text: qsTr("Review bridge")
+                // Only into this version's channel, and only once it's confirmed on this
+                // network: a deposit into a channel that isn't there goes nowhere.
+                enabled: d.canReview
+                onClicked: reviewDialog.open()
+            }
+        }
+    }
+
+    // Under the scrolling form, so a short window can't push them out of view.
     ColumnLayout {
-        id: form
-        readonly property int maxWidth: 560
         Layout.fillWidth: false
         Layout.minimumWidth: 0
         Layout.preferredWidth: Math.min(form.maxWidth, root.width)
         Layout.maximumWidth: form.maxWidth
         Layout.alignment: Qt.AlignHCenter
         spacing: Theme.spacing.large
-        // Inert until the node can answer; the notice above says why.
-        enabled: d.nodeReady
-
-        LogosFormField {
-            Layout.fillWidth: true
-            label: qsTr("From")
-
-            FromAccountPicker {
-                id: fromPicker
-                objectName: "bridgeFromCombo"
-                model: root.accountRows
-                balances: root.accountBalances
-                ready: d.nodeReady
-                address: d.pickedFrom
-                onPicked: function (address) {
-                    d.pickedFrom = address;
-                }
-            }
-        }
-
-        LogosFormField {
-            objectName: "bridgeToField"
-            Layout.fillWidth: true
-            label: qsTr("To")
-            // Who filled the recipient in, and whether this version's channel is on this
-            // network; a refused request or a failed check is the error.
-            help: root.target ? d.targetSource + ". " + d.channelText : ""
-            error: root.targetNote.length > 0 ? root.targetNote : (root.channelCheck === "missing" || root.channelCheck === "error") ? d.channelText : ""
-
-            RowLayout {
-                spacing: Theme.spacing.small
-                // Until an account is chosen, the button alone, full width.
-                LogosText {
-                    objectName: "bridgeToName"
-                    Layout.fillWidth: true
-                    visible: root.target !== null
-                    // With no label it is the account id: one long word, broken anywhere.
-                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                    text: d.targetName
-                }
-                LogosButton {
-                    objectName: "bridgeRecheckChannel"
-                    visible: root.target !== null && root.channelCheck === "error"
-                    text: qsTr("Retry")
-                    onClicked: root.channelRecheckRequested()
-                }
-                LogosButton {
-                    objectName: "chooseLezAccount"
-                    Layout.fillWidth: root.target === null
-                    text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
-                    enabled: !d.bridging
-                    onClicked: root.chooseAccountRequested()
-                }
-            }
-        }
-
-        LogosFormField {
-            Layout.fillWidth: true
-            label: qsTr("Amount")
-            help: d.nodeReady && Units.format(fromPicker.balance).length > 0 ? qsTr("%1 available").arg(Units.format(fromPicker.balance)) : ""
-            error: d.overBalance ? qsTr("More than this account holds.") : ""
-
-            LogosTextField {
-                id: amountField
-                objectName: "bridgeAmount"
-                rightPadding: unitLabel.width + 2 * Theme.spacing.medium
-                placeholderText: "0" + Qt.locale().decimalPoint + "00"
-                validator: RegularExpressionValidator {
-                    regularExpression: Units.inputRegExp(Qt.locale())
-                }
-
-                LogosText {
-                    id: unitLabel
-                    anchors.right: parent.right
-                    anchors.rightMargin: Theme.spacing.medium
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Units.SYMBOL
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-            }
-        }
-
-        NoteLimit {
-            id: noteLimit
-            Layout.fillWidth: true
-            limit: root.noteLimits[d.fromKey] || ({})
-            combine: String(root.combineState.address || "") === d.fromKey ? root.combineState : ({})
-            otherAccountCombining: !!root.combineState.active && String(root.combineState.address || "") !== d.fromKey
-            amountLepta: d.amountLepta
-            ready: d.nodeReady
-            onCombineRequested: root.combineRequested(d.fromAddress)
-            onCombineUntilFitsRequested: root.combineUntilFitsRequested(d.fromAddress, d.amountLepta)
-            onCancelCombineRequested: root.cancelCombineRequested()
-        }
-
-        LogosButton {
-            objectName: "reviewBridge"
-            Layout.fillWidth: true
-            variant: LogosButton.Variant.Primary
-            text: qsTr("Review bridge")
-            // Only into this version's channel, and only once it's confirmed on this
-            // network: a deposit into a channel that isn't there goes nowhere.
-            enabled: d.canReview
-            onClicked: reviewDialog.open()
-        }
 
         // A running bridge: you can leave and come back.
         LogosNotice {
@@ -257,7 +272,7 @@ ColumnLayout {
             readonly property bool sent: d.step === "done"
             shown: d.step === "done" || d.step === "failed"
             severity: sent ? LogosNotice.Success : LogosNotice.Error
-            title: sent ? qsTr("Deposit submitted. It reaches LEZ after finality (about 10 h).") : qsTr("Bridge failed")
+            title: sent ? qsTr("Deposit submitted. LEZ usually credits it within minutes; it's final after about 10 hours.") : qsTr("Bridge failed")
             message: sent ? String(root.bridgeState.hash || "") : String(root.bridgeState.error || "")
             closable: false
             actions: [
@@ -311,7 +326,7 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
-                text: qsTr("If you don't hold a note of exactly this amount, this takes two transactions: one makes that note (change returns to the From account), the next deposits it once it's in a block. The tokens reach LEZ after the deposit is final, about 10 hours. A deposit can't be undone.")
+                text: qsTr("If you don't hold a note of exactly this amount, this takes two transactions: one makes that note (change returns to the From account), the next deposits it once it's in a block. LEZ usually credits the tokens within minutes; the deposit is final after about 10 hours. A deposit can't be undone.")
             }
         }
 

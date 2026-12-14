@@ -138,6 +138,70 @@ test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
   if (name.right > retryLeft + 0.5) throw new Error(`the id's slot ends at ${name.right}, Retry starts at ${retryLeft}`);
 });
 
+// A running bridge on a short page: the progress under the form used to sit past the page's
+// bottom edge, out of reach, in a 1280x800 Basecamp window (#134).
+test("bridge: the progress stays on the page when the form is taller than it", async (app) => {
+  await viewReady(app);
+  await onView(app, `(function () {
+      root.closeSetup()
+      root.openBridge("test-short", { deposit_code: "${DEPOSIT_CODE}", channel_id: "${CHANNEL}" }, "test_app")
+      return true
+  })()`);
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeView", "visible") !== true) throw new Error("Bridge not on screen yet");
+  }, { timeout: 30000, interval: 300, description: "the Bridge section on screen" });
+  // The test host can't resize its window, so the section is made as short as the page in
+  // a 1280x800 Basecamp window: 460 px.
+  const margin = await onNamed(app, "bridgeView", `(function () {
+      const before = parent.anchors.bottomMargin
+      parent.anchors.bottomMargin += parent.height - 460
+      return before
+  })()`);
+  // What the page showed there: a balance in many small notes (the limit line and Combine)
+  // and a LEZ account named by its id.
+  const LEZ_ID = "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e";
+  await onNamed(app, "bridgeAmount", `(function () {
+      root.nodeRunning = true
+      root.nodeOffReason = ""
+      root.accountRows = [{ address: "${ACCOUNT}", label: "Test" }]
+      root.accountBalances = ({ "${ACCOUNT}": "6686692654" })
+      root.noteLimits = ({ "${ACCOUNT}": { limited: true, noteCount: 645, maxOneTxLepta: "5472444612",
+                                         limitsByRound: ["5472444612", "6686692654"], planComplete: true } })
+      root.target = { accountId: "${LEZ_ID}", label: "", depositCode: "${DEPOSIT_CODE}", source: "" }
+      root.targetNote = ""
+      root.channelCheck = "ok"
+      d.pickedFrom = "${ACCOUNT}"
+      amountField.text = "0.01"
+      root.bridgeState = { active: true, step: "waiting", amountLepta: "10000000", to: "${LEZ_ID}" }
+      return true
+  })()`);
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeProgress", "visible && height > 0") !== true) throw new Error("no progress yet");
+  }, { timeout: 10000, interval: 200, description: "the progress notice" });
+  await new Promise((r) => setTimeout(r, 500)); // a frame for the layout to settle
+  const page = JSON.parse(await onNamed(app, "bridgeView", `JSON.stringify({ top: parent.mapToItem(null, 0, 0).y,
+      bottom: parent.mapToItem(null, 0, parent.height).y, content: implicitHeight })`));
+  const p = JSON.parse(await onNamed(app, "bridgeProgress", `JSON.stringify({ top: mapToItem(null, 0, 0).y,
+      bottom: mapToItem(null, 0, height).y, message: message })`));
+  await onNamed(app, "bridgeView", `(function () { parent.anchors.bottomMargin = ${margin}; return true })()`);
+  // The page's content must not fit, or this case proves nothing.
+  if (!(page.content > page.bottom - page.top)) throw new Error(`the content fits the ${page.bottom - page.top} px page`);
+  if (!/^Step 1 of 2: waiting for that note to reach a block/.test(p.message)) throw new Error(`progress: ${p.message}`);
+  if (p.top < page.top - 0.5 || p.bottom > page.bottom + 0.5)
+    throw new Error(`the progress spans ${p.top}..${p.bottom} px, the page ${page.top}..${page.bottom} px`);
+});
+
+// LEZ credits a deposit once it sees it in a block, before L1 finality (logos-docs#753), so
+// the outcome doesn't promise a 10-hour wait (#134).
+test("bridge: a submitted deposit says LEZ usually credits it within minutes", async (app) => {
+  await viewReady(app);
+  const title = await onNamed(app, "bridgeAmount", `(function () {
+      root.bridgeState = { active: false, step: "done", amountLepta: "10000000", to: "acct", hash: "${"12".repeat(32)}" }
+      return resultNotice.title
+  })()`);
+  if (!/LEZ usually credits it within minutes; it's final after about 10 hours\./.test(title)) throw new Error(`outcome: ${title}`);
+});
+
 const PICK = "cd".repeat(32);
 
 async function askForAddress(app, requestId, requester) {
