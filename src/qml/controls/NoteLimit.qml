@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 import "../Units.js" as Units
 
@@ -61,6 +62,27 @@ ColumnLayout {
     QtObject {
         id: d
         readonly property bool combining: !!root.combine.active
+        readonly property bool untilOffered: root.overLimit && (root.roundsNeeded > 1 || root.roundsNeeded === -2)
+
+        // The buttons, placed by the row under the limit while they are on show.
+        readonly property LogosButton combineButton: LogosButton {
+            objectName: "noteLimitCombine"
+            text: d.combining && !d.until ? qsTr("Combining…") : qsTr("Combine notes")
+            enabled: root.ready && !d.combining && !root.otherAccountCombining
+            onClicked: root.combineRequested()
+        }
+        readonly property LogosButton untilButton: LogosButton {
+            objectName: "noteLimitCombineUntil"
+            text: d.combining && d.until ? d.progress + "…" : qsTr("Combine until it fits")
+            enabled: root.ready && !d.combining && !root.otherAccountCombining
+            onClicked: root.combineUntilFitsRequested()
+        }
+        readonly property LogosButton stopButton: LogosButton {
+            objectName: "noteLimitCancel"
+            text: qsTr("Stop after this round")
+            enabled: !root.combine.cancelRequested
+            onClicked: root.cancelCombineRequested()
+        }
         readonly property bool until: !!root.combine.until
         readonly property int round: Number(root.combine.round || 0)
         // 0 while the loop needs more rounds than the backend's plan simulated.
@@ -137,32 +159,32 @@ ColumnLayout {
         text: qsTr("Up to <b>%1</b> in one transfer: this balance is in %2 small notes, and a transfer spends at most %3.").arg(Units.format(root.maxOneTxLepta)).arg(root.limit.noteCount).arg(root.maxInputs)
     }
 
-    RowLayout {
+    // The buttons, and beside them while there's room the note on what Combine does. On a
+    // narrow page the note moves under them, and they stack once they don't fit side by side.
+    LogosItemLayout {
+        id: actions
         Layout.fillWidth: true
         visible: root.limited || d.combining
         spacing: Theme.spacing.small
-        LogosButton {
-            objectName: "noteLimitCombine"
-            text: d.combining && !d.until ? qsTr("Combining…") : qsTr("Combine notes")
-            enabled: root.ready && !d.combining && !root.otherAccountCombining
-            onClicked: root.combineRequested()
+        minimumContentWidth: buttons.implicitWidth
+
+        LogosButtonRow {
+            id: buttons
+            // In a form: one row while they fit, whatever the width class.
+            stackOnPhone: false
+            alignment: Qt.AlignLeft
+            // Only the buttons on show: the row measures every button it holds, shown or not.
+            leftActions: d.combining && d.until ? [d.combineButton, d.untilButton, d.stopButton]
+                       : d.untilOffered ? [d.combineButton, d.untilButton] : [d.combineButton]
         }
-        LogosButton {
-            objectName: "noteLimitCombineUntil"
-            visible: (root.overLimit && (root.roundsNeeded > 1 || root.roundsNeeded === -2)) || d.until && d.combining
-            text: d.combining && d.until ? d.progress + "…" : qsTr("Combine until it fits")
-            enabled: root.ready && !d.combining && !root.otherAccountCombining
-            onClicked: root.combineUntilFitsRequested()
-        }
-        LogosButton {
-            objectName: "noteLimitCancel"
-            visible: d.combining && d.until
-            text: qsTr("Stop after this round")
-            enabled: !root.combine.cancelRequested
-            onClicked: root.cancelCombineRequested()
-        }
-        LogosText {
+
+        meta: LogosText {
+            objectName: "noteLimitCombineNote"
+            // The room the buttons leave on the line (the line is as wide as this column). Too
+            // little for the note in three lines, and it goes under them.
+            readonly property real room: Math.floor(root.width - buttons.implicitWidth - actions.spacing)
             Layout.fillWidth: true
+            Layout.preferredWidth: room >= implicitWidth / 3 ? room : root.width
             visible: !d.combining
             wrapMode: Text.WordWrap
             font.pixelSize: Theme.typography.secondaryText

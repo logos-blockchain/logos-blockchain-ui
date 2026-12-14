@@ -55,6 +55,13 @@ ColumnLayout {
     QtObject {
         id: d
 
+        // An id or hash (one word, longer than 16) as its first 8 and last 6: a LogosNotice
+        // wraps at words only, so the whole one runs past it on a phone.
+        function shortId(s) {
+            s = String(s || "");
+            return s.length > 16 && !/\s/.test(s) ? s.slice(0, 8) + "…" + s.slice(-6) : s;
+        }
+
         // Running AND caught up: nodeOffReason is empty only then. A node still catching
         // up reports zero balances and may put a transaction on a branch that loses (the
         // 12-01 deposit), so the whole form waits for this.
@@ -166,30 +173,42 @@ ColumnLayout {
                 help: root.target ? d.targetSource + ". " + d.channelText : ""
                 error: root.targetNote.length > 0 ? root.targetNote : (root.channelCheck === "missing" || root.channelCheck === "error") ? d.channelText : ""
 
-                RowLayout {
+                // Until an account is chosen, the button alone, full width.
+                LogosButton {
+                    objectName: "chooseLezAccount"
+                    Layout.fillWidth: true
+                    visible: root.target === null
+                    text: qsTr("Choose LEZ account")
+                    enabled: !d.bridging
+                    onClicked: root.chooseAccountRequested()
+                }
+                // Then the account, and its buttons at the end; they go under it once the account
+                // would be too narrow beside them.
+                LogosItemLayout {
+                    Layout.fillWidth: true
+                    visible: root.target !== null
                     spacing: Theme.spacing.small
-                    // Until an account is chosen, the button alone, full width.
+
                     LogosText {
                         objectName: "bridgeToName"
-                        Layout.fillWidth: true
-                        visible: root.target !== null
                         // With no label it is the account id: one long word, broken anywhere.
                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         text: d.targetName
                     }
-                    LogosButton {
-                        objectName: "bridgeRecheckChannel"
-                        visible: root.target !== null && root.channelCheck === "error"
-                        text: qsTr("Retry")
-                        onClicked: root.channelRecheckRequested()
-                    }
-                    LogosButton {
-                        objectName: "chooseLezAccount"
-                        Layout.fillWidth: root.target === null
-                        text: root.target ? qsTr("Change") : qsTr("Choose LEZ account")
-                        enabled: !d.bridging
-                        onClicked: root.chooseAccountRequested()
-                    }
+                    meta: [
+                        LogosButton {
+                            objectName: "bridgeRecheckChannel"
+                            visible: root.channelCheck === "error"
+                            text: qsTr("Retry")
+                            onClicked: root.channelRecheckRequested()
+                        },
+                        LogosButton {
+                            objectName: "changeLezAccount"
+                            text: qsTr("Change")
+                            enabled: !d.bridging
+                            onClicked: root.chooseAccountRequested()
+                        }
+                    ]
                 }
             }
 
@@ -261,7 +280,7 @@ ColumnLayout {
             shown: d.bridging
             severity: LogosNotice.Info
             closable: false
-            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(String(root.bridgeState.to || ""))
+            title: qsTr("Bridging %1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(d.shortId(root.bridgeState.to))
             message: d.stepText + "  " + qsTr("You can leave this page; keep Basecamp open until it's deposited.")
         }
 
@@ -273,7 +292,7 @@ ColumnLayout {
             shown: d.step === "done" || d.step === "failed"
             severity: sent ? LogosNotice.Success : LogosNotice.Error
             title: sent ? qsTr("Deposit submitted. LEZ usually credits it within minutes; it's final after about 10 hours.") : qsTr("Bridge failed")
-            message: sent ? String(root.bridgeState.hash || "") : String(root.bridgeState.error || "")
+            message: sent ? d.shortId(root.bridgeState.hash) : String(root.bridgeState.error || "")
             closable: false
             actions: [
                 LogosCopyButton {
@@ -297,6 +316,9 @@ ColumnLayout {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         body: ColumnLayout {
+            objectName: "bridgeReviewBody"
+            // The dialog itself, for tests: a popup isn't in its items' parent chain.
+            readonly property var dialog: reviewDialog
             spacing: Theme.spacing.small
 
             Repeater {

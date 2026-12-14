@@ -393,7 +393,6 @@ ColumnLayout {
 
         readonly property Item hostOverlay: Overlay.overlay
         parent: hostOverlay
-        anchors.centerIn: parent
         modal: true
         preferredWidth: 480
 

@@ -61,6 +61,13 @@ ColumnLayout {
     QtObject {
         id: d
 
+        // An id or hash (one word, longer than 16) as its first 8 and last 6: a LogosNotice
+        // wraps at words only, so the whole one runs past it on a phone.
+        function shortId(s) {
+            s = String(s || "");
+            return s.length > 16 && !/\s/.test(s) ? s.slice(0, 8) + "…" + s.slice(-6) : s;
+        }
+
         // Running AND caught up: nodeOffReason is empty only then. A node still catching
         // up reports zero balances and may put a transaction on a branch that loses (the
         // 12-01 deposit), so the whole form waits for this.
@@ -149,7 +156,10 @@ ColumnLayout {
             label: qsTr("To")
             error: d.pickedAddress.length === 0 && d.typedKey.length > 0 && !d.recipientValid ? qsTr("A recipient key is 64 hex characters.") : ""
 
-            RowLayout {
+            // The field and My accounts side by side; the button goes under the field once
+            // the field would be too narrow beside it.
+            LogosItemLayout {
+                Layout.fillWidth: true
                 spacing: Theme.spacing.small
 
                 LogosTextField {
@@ -174,7 +184,7 @@ ColumnLayout {
                         onClicked: d.clearRecipient()
                     }
                 }
-                LogosButton {
+                meta: LogosButton {
                     id: myAccountsButton
                     objectName: "transferToMyAccounts"
                     text: qsTr("My accounts")
@@ -186,8 +196,11 @@ ColumnLayout {
             // Your other accounts, without the one sending.
             LogosMenu {
                 id: ownAccountsMenu
-                // As wide as the field it opens under, so the keys have room.
-                width: transferToField.width
+                objectName: "transferOwnAccountsMenu"
+                // As wide as the field it opens under, so the keys have room; a sheet across
+                // a phone-wide window is as wide as the window.
+                onAboutToShow: if (!sheet)
+                    width = transferToField.width
                 Instantiator {
                     model: root.accountRows
                     delegate: LogosMenuItem {
@@ -272,7 +285,7 @@ ColumnLayout {
             readonly property bool sent: root.resultHash.length > 0
             severity: sent ? LogosNotice.Success : LogosNotice.Error
             title: sent ? qsTr("Transaction sent") : qsTr("Transfer failed")
-            message: sent ? root.resultHash : root.resultError
+            message: sent ? d.shortId(root.resultHash) : root.resultError
             shown: sent || root.resultError.length > 0
             closable: false
             actions: [

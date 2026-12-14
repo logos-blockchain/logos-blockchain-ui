@@ -1,6 +1,7 @@
 #ifndef BLOCKCHAIN_BACKEND_H
 #define BLOCKCHAIN_BACKEND_H
 
+#include <memory>
 #include <optional>
 #include <QHash>
 #include <QSet>
@@ -19,6 +20,7 @@
 #include "logos_module_context.h"
 
 #include "AccountsModel.h"
+#include "BlockchainIntents.h"
 #include "BlockModel.h"
 #include "ClaimLedger.h"
 #include "ClaimsModel.h"
@@ -55,6 +57,23 @@ public:
     // modules() is live from here: reads the module's metadata.json, then
     // connects to the node module and subscribes to its events.
     void onContextReady() override;
+protected:
+    // The app is closing: the intents it holds are answered cancelled and its ask withdrawn.
+    // Done once every answer and withdrawal has settled.
+    LogosShutdown aboutToUnload() override;
+
+public:
+
+    // intents_module's delivery, through the generated glue, which takes it from
+    // intents_module only: blockchain.bridge and blockchain.receive_address, handled by
+    // BlockchainIntents. One taken while the app closes is answered cancelled, and the close
+    // waits for each one's answer; once the close is done, one is refused.
+    QString deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
+                    const QString& requester);
+    bool answerReceiveAddress(QString request, QString address) override;
+    void declineReceiveAddress(QString request) override;
+    void takeBridgeHandOff(int n) override;
+    void askLezDepositAccount() override;
 
     AccountsModel* accounts() const { return m_accountsModel; }
     BlockModel* blocks() const { return m_blockModel; }
@@ -489,6 +508,12 @@ private:
     // The switch was used this run, so the config no longer decides it. Without
     // this, the seed below would undo a stop the user had just asked for.
     bool m_autoClaimUserToggled = false;
+
+    // The intents this app answers and asks, through intents_module.
+    std::unique_ptr<IntentsPort> m_intentsPort;
+    BlockchainIntents* m_intents = nullptr;
+    // aboutToUnload() is still on the stack: a close done at once is reported by its return.
+    bool m_unloadReturning = false;
 
     static const QString BLOCKCHAIN_MODULE_NAME;
     // TODO(logos-co/logos-liblogos#219): only reached for the PID behind the

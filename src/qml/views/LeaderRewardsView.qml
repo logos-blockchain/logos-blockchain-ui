@@ -320,15 +320,15 @@ ColumnLayout {
     }
 
     // ---- Voucher detail, opened from the Ready to claim tile ----
-    // Parented to the overlay and centred there, the way LogosInfoButton does
-    // it: a Popup anchored inside this ColumnLayout would be clipped by it and
-    // would fight the layout for a size.
+    // Parented to the overlay, where it centres itself: a Popup anchored inside
+    // this ColumnLayout would be clipped by it and would fight the layout for a
+    // size. Not anchors.centerIn: a LogosDialog centred that way takes its
+    // content's whole height, past the window, and its body doesn't scroll.
     LogosDialog {
         id: voucherDialog
 
         readonly property Item hostOverlay: Overlay.overlay
         parent: hostOverlay
-        anchors.centerIn: parent
 
         title: d.hasVouchers
                ? qsTr("Ready to claim · %n voucher(s)", "", d.vouchers.length)

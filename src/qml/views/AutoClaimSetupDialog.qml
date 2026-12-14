@@ -41,7 +41,6 @@ LogosDialog {
 
     readonly property Item hostOverlay: Overlay.overlay
     parent: hostOverlay
-    anchors.centerIn: parent
 
     title: d.changing ? qsTr("Change auto-claim targets") : qsTr("Set up auto-claim")
     modal: true

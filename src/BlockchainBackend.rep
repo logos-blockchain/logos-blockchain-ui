@@ -248,6 +248,23 @@ class BlockchainBackend
     SLOT(QVariantMap combineNotes(QString addressHex))
     SLOT(QVariantMap combineUntilFits(QString addressHex, QString amountLepta))
     SLOT(void cancelCombine())
+    // ---- Intents, answered and asked only through intents_module (src/BlockchainIntents.h) ----
+    // blockchain.receive_address waiting for the person: { request, requester } (requester: the
+    // asking app), else empty. The view picks with answerReceiveAddress, which answers only one
+    // of this wallet's accounts for the request on screen, or closes with declineReceiveAddress.
+    PROP(QVariantMap receiveAddressRequest READONLY)
+    SLOT(bool answerReceiveAddress(QString request, QString address))
+    SLOT(void declineReceiveAddress(QString request))
+    // blockchain.bridge, answered on arrival: { n, source, accountId, accountIdHex, label,
+    // depositCode }, or { n, source, refused: not_an_account|unknown_channel|bad_deposit_code }.
+    // The view opens Wallet → Bridge with it, then takeBridgeHandOff(n).
+    PROP(QVariantMap bridgeHandOff READONLY)
+    SLOT(void takeBridgeHandOff(int n))
+    // lez.choose_deposit_account, asked from Bridge's "Choose LEZ account": { n, state:
+    // asking|ok|refused|error, target?, refused?, error? }. `target` as bridgeHandOff's account
+    // (source ""); `error` is intents_module's code, or unreachable when it didn't take the ask.
+    PROP(QVariantMap lezAccountAsk READONLY)
+    SLOT(void askLezDepositAccount())
     SLOT(QVariantMap channelDepositWithNotes(QString channelIdHex, QStringList inputNoteIdHexes, QString metadataBase58, QString changePublicKeyHex, QStringList fundingPublicKeyHexes, QString maxTxFee, QString optionalTipHex))
     // A stop the user asked for was refused. Deliberately a signal, not a state:
     // the node is still running and still catching up, so the status must keep
