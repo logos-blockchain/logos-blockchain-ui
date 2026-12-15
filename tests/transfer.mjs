@@ -86,6 +86,49 @@ test("transfer: a From account's row is as tall as the account it shows", async 
   }
 });
 
+// #140: "0.01" sent 1 TestToken on a system whose decimal mark is ",". Both marks are the
+// decimal mark now, and a figure that reads either way, or grouped, is no amount until it's
+// written one way: the field says so and Send waits.
+test("transfer: '.' and ',' are both the decimal mark, and '1,000' is asked about", async (app) => {
+  await transferShown(app);
+  const typed = async (text) => {
+    const form = JSON.parse(await onTransfer(app, `(function () {
+        transferAmountField.text = ${JSON.stringify(text)}
+        return JSON.stringify({ lepta: d.amountLepta, typeable: transferAmountField.textInput.acceptableInput,
+                                send: transferButton.enabled })
+    })()`));
+    form.error = await evalOn(app, "objectName", "transferAmountBlock", "error");
+    return form;
+  };
+  // Positive control: the form takes a send at all.
+  expectEqual((await typed("1")).send, true, "Send for 1");
+
+  for (const text of ["0.01", "0,01"]) {
+    const r = await typed(text);
+    expectEqual(r.lepta, "10000000", `the amount for ${text}`);
+    expectEqual(r.typeable, true, `the field takes ${text}`);
+    expectEqual(r.error, "", `the error for ${text}`);
+    expectEqual(r.send, true, `Send for ${text}`);
+  }
+
+  const point = await onTransfer(app, "Qt.locale().decimalPoint");
+  const other = point === "," ? "." : ",";
+  const cases = [
+    [`1${other}000`, `1${other}000 could be 1 or 1000. Type the one you mean.`],
+    [`1${other}000${point}5`, "Use one decimal mark, with no digit grouping."],
+  ];
+  for (const [text, error] of cases) {
+    const r = await typed(text);
+    expectEqual(r.typeable, true, `the field takes ${text}`);
+    expectEqual(r.lepta, "", `the amount for ${text}`);
+    expectEqual(r.error, error, `the error for ${text}`);
+    expectEqual(r.send, false, `Send for ${text}`);
+  }
+
+  // Written without the mark, it's a thousand, which this account doesn't hold.
+  expectEqual((await typed("1000")).error, "More than this account holds.", "the error for 1000");
+});
+
 // "Transfer failed: …" (and "Transaction sent") used to stay until the next successful send,
 // through any edit of the form.
 test("transfer: the last send's outcome clears when the form changes or a new send starts", async (app) => {

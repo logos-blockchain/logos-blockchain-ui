@@ -228,7 +228,7 @@ ColumnLayout {
             Layout.fillWidth: true
             label: qsTr("Amount")
             help: d.nodeReady && Units.format(transferFromCombo.balance).length > 0 ? qsTr("%1 available").arg(Units.format(transferFromCombo.balance)) : ""
-            error: d.overBalance ? qsTr("More than this account holds.") : ""
+            error: Units.inputError(transferAmountField.text) || (d.overBalance ? qsTr("More than this account holds.") : "")
 
             LogosTextField {
                 id: transferAmountField

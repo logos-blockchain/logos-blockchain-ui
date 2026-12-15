@@ -147,6 +147,22 @@
           installPhase = "touch $out";
         };
 
+      # The amount fields' Units.js under Qt's own locale data (tests/units, #140).
+      unitsTest = system:
+        let
+          pkgs = pkgsFor system;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./src/qml/Units.js ./tests/units ];
+          };
+        in pkgs.runCommand "blockchain-ui-units-test" { } ''
+          export HOME=$TMPDIR QT_QPA_PLATFORM=offscreen
+          export QML_IMPORT_PATH=${pkgs.qt6.qtdeclarative}/${pkgs.qt6.qtbase.qtQmlPrefix}
+          export QT_PLUGIN_PATH=${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}
+          ${pkgs.qt6.qtdeclarative}/bin/qmltestrunner -input ${src}/tests/units/tst_units.qml
+          touch $out
+        '';
+
       # The view neither asks nor answers an intent: the backend does, through
       # intents_module. A positive control first, so a grep over a moved directory
       # can't pass by finding nothing.
@@ -175,12 +191,14 @@
         if apps ? ui-tests then withProbe system apps else apps)
         (systemsOf module.apps);
       # `nix flake check`, on every system the module builds for: the plain C++ unit
-      # tests (tests/run-unit.sh), the intent checks and BlockModel through a replica.
+      # tests (tests/run-unit.sh), the amount fields' Units.js, the intent checks and
+      # BlockModel through a replica.
       checks = builtins.mapAttrs (system: _: (module.checks.${system} or { }) // {
           unit = (pkgsFor system).runCommandCC "blockchain_ui-unit-tests" { } ''
             bash ${./.}/tests/run-unit.sh
             touch $out
           '';
+          units = unitsTest system;
           intent-provider = intentProvider system;
           intent-units = plainUnits system;
           intents = intentsTest system;
