@@ -8,7 +8,7 @@ import Logos.Controls
 import "../controls"
 
 // Structured view of recent blocks (BlockModel). Newest block is at the top;
-// only the latest 100 are retained by the model.
+// the model keeps the latest 100 to 200.
 Control {
     id: root
 

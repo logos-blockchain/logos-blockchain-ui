@@ -128,6 +128,25 @@
           installPhase = "touch $out";
         };
 
+      # BlockModel through a Qt Remote Objects replica, as Basecamp shows it, opened while
+      # blocks stream in (tests/block-model-replica).
+      blockModelReplicaTest = system:
+        let pkgs = pkgsFor system;
+        in pkgs.stdenv.mkDerivation {
+          name = "blockchain-ui-block-model-replica-test";
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./src/BlockModel.h ./src/BlockModel.cpp ./tests/block-model-replica ];
+          };
+          nativeBuildInputs = [ pkgs.cmake pkgs.qt6.qtbase ];
+          buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/block-model-replica";
+          doCheck = true;
+          checkPhase = "./block_model_replica_test";
+          installPhase = "touch $out";
+        };
+
       # The view neither asks nor answers an intent: the backend does, through
       # intents_module. A positive control first, so a grep over a moved directory
       # can't pass by finding nothing.
@@ -156,7 +175,7 @@
         if apps ? ui-tests then withProbe system apps else apps)
         (systemsOf module.apps);
       # `nix flake check`, on every system the module builds for: the plain C++ unit
-      # tests (tests/run-unit.sh) and the intent checks.
+      # tests (tests/run-unit.sh), the intent checks and BlockModel through a replica.
       checks = builtins.mapAttrs (system: _: (module.checks.${system} or { }) // {
           unit = (pkgsFor system).runCommandCC "blockchain_ui-unit-tests" { } ''
             bash ${./.}/tests/run-unit.sh
@@ -165,6 +184,7 @@
           intent-provider = intentProvider system;
           intent-units = plainUnits system;
           intents = intentsTest system;
+          block-model-replica = blockModelReplicaTest system;
           no-view-intents = noViewIntents system;
         })
         (systemsOf module.packages);
