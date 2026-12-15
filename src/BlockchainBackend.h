@@ -299,6 +299,11 @@ private:
     QStringList nodeLogTailLines() const;
     // Whether the node logged its own shutdown since this run started.
     bool nodeShutDownItself() const;
+    // blockchain_module outlives this backend, so an app update or a reopen
+    // loads a new backend beside a node that is still running.
+    void attachIfRunning(const QString& otherwise = QString());
+    void adoptRunningNode();
+    void nodeIsUp();
     QDateTime m_runStartedAt;
     bool m_selfStopTried = false;
     // Why the node stopped by itself, said once the reconciling stop lands.

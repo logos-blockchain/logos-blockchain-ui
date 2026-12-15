@@ -1,8 +1,8 @@
 name: CI
 
 # What this repo can assert without a node or Basecamp: the view asks and answers no intent
-# (the backend does, through intents_module), the intents' bookkeeping, and the backend module
-# taking deliveries. The UI tests (`nix run .#ui-tests`) need Basecamp and run locally.
+# (the backend does, through intents_module), the intents' bookkeeping, the backend module
+# taking deliveries, and the block list read through a replica as Basecamp reads it. The UI tests (`nix run .#ui-tests`) need Basecamp and run locally.
 
 on:
   pull_request:
@@ -32,6 +32,18 @@ jobs:
         run: |
           nix build -L .#checks.x86_64-linux.no-view-intents .#checks.x86_64-linux.intent-units \
             .#checks.x86_64-linux.intents
+
+  block-model:
+    name: the block list through Basecamp's replica (nix flake check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Replicas opened while blocks stream in, as a reopen during a sync does
+        run: nix build -L .#checks.x86_64-linux.block-model-replica
 
   intent-provider:
     name: the backend module takes deliveries (nix flake check)
