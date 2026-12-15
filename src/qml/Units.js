@@ -286,13 +286,15 @@ function _isDecimalMark(ch, loc) {
 }
 
 // Why an amount field's text is no amount, in words; "" when it is one or is
-// empty. The field takes every digit and mark typed (inputRegExp()), so this,
-// not a dropped keystroke, is what stops one that would change the amount:
+// empty. Amount fields have no validator: one drops a refused keystroke without
+// a word, and "1e3" became 13 or "0.01" 1 (#140). They keep what's typed, and
+// this says what's wrong:
 // - a figure that reads either way: a mark other than the locale's decimal
 //   mark, exactly three digits after it and more than zeros before, as
 //   "1,000" (en) or "1.000" (es). Asked about, never guessed.
 // - more than one mark, which is digit grouping.
 // - more than DECIMALS digits after the mark: the token has no finer unit.
+// - anything but digits and marks ("-1", "1e3", "1 000").
 function inputError(text, locale) {
     const loc = locale || Qt.locale()
     const t = String(text || "").trim()
@@ -337,25 +339,4 @@ function normalizeInput(text, locale) {
         out += ch >= "0" && ch <= "9" ? ch : "."
     }
     return out
-}
-
-// What an amount field takes while typing: digits and the marks
-// (_isDecimalMark()), in any order and number. Nothing that could change the
-// amount is refused here, where it would vanish without a word; inputError()
-// says what's wrong instead.
-//
-// Turning that text into lepta is NOT done here. The backend owns it: the u64
-// bound and the error messages belong with the code that owns correctness, and
-// one implementation beats two that can drift.
-function inputRegExp(locale) {
-    const loc = locale || Qt.locale()
-    // Each mark once, escaped: the validator hands this to Qt's PCRE2, which
-    // refuses "[.,.]" (a POSIX collating element), and so lets nothing be typed.
-    let marks = ""
-    for (const ch of [".", ",", loc.decimalPoint]) {
-        const escaped = "\\" + ch
-        if (marks.indexOf(escaped) < 0)
-            marks += escaped
-    }
-    return new RegExp("^[0-9" + marks + "]*$")
 }

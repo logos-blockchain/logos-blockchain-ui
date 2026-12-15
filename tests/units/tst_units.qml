@@ -1,7 +1,8 @@
 // Units.js's amount fields against Qt's own locale data (#140): "." and "," both work as the
-// decimal mark wherever the app runs, nothing typed is dropped, and a figure that reads either
-// way is asked about, never guessed. Run by `nix flake check` (checks.<system>.units in
-// flake.nix).
+// decimal mark wherever the app runs, and what isn't an amount, including a figure that reads
+// either way, is refused in words, never guessed. The fields keep every key typed (no
+// validator): tests/amounts.mjs and tests/transfer.mjs type into them. Run by
+// `nix flake check` (checks.<system>.units in flake.nix).
 import QtQuick
 import QtTest
 
@@ -9,8 +10,6 @@ import "../../src/qml/Units.js" as Units
 
 TestCase {
     name: "Units"
-    // Keystrokes need the window.
-    when: windowShown
 
     readonly property var es: Qt.locale("es_ES")
     readonly property var de: Qt.locale("de_DE")
@@ -21,40 +20,6 @@ TestCase {
 
     function lepta(text, loc) {
         return Units.toLepta(Units.normalizeInput(text, loc))
-    }
-
-    // An amount field: its validator as the views set it. Qt's regular expressions (PCRE2) are
-    // not JS's, and a pattern JS takes can be one Qt refuses, which then lets nothing be typed.
-    Component {
-        id: amountField
-        TextInput {
-            property var locale
-            width: 200
-            height: 30
-            validator: RegularExpressionValidator { regularExpression: Units.inputRegExp(locale) }
-        }
-    }
-
-    // An invalid pattern only warns.
-    function init() {
-        failOnWarning(/QRegularExpression/)
-    }
-
-    // What the field holds after `text` is typed into it key by key.
-    function typed(text, loc) {
-        const field = createTemporaryObject(amountField, this, { locale: loc })
-        field.forceActiveFocus()
-        verify(field.activeFocus, "the field has the keyboard")
-        for (let i = 0; i < text.length; ++i) {
-            const c = text.charAt(i)
-            // keyClick() takes ASCII only.
-            if (c.charCodeAt(0) < 128)
-                keyClick(c)
-            else
-                field.insert(field.cursorPosition, c)
-        }
-        verify(field.acceptableInput, "the validator takes " + field.text)
-        return field.text
     }
 
     function test_localesAreWhatTheseTestsAssume() {
@@ -69,8 +34,7 @@ TestCase {
         compare(ar.decimalPoint, "٫")
     }
 
-    // #140: on a Spanish system the "." of "0.01" was dropped as it was typed, and "001" sent
-    // 1 TestToken.
+    // #140: on a Spanish system the "." of "0.01" was dropped, and "001" sent 1 TestToken.
     function test_eitherMarkIsTheDecimalMark_data() {
         return [
             { tag: "es 0.01", loc: es, text: "0.01", lepta: "10000000" },
@@ -91,9 +55,8 @@ TestCase {
         ]
     }
     function test_eitherMarkIsTheDecimalMark(row) {
-        compare(typed(row.text, row.loc), row.text)
-        compare(Units.inputError(row.text, row.loc), "")
         compare(lepta(row.text, row.loc), row.lepta)
+        compare(Units.inputError(row.text, row.loc), "")
     }
 
     // A mark other than the decimal mark, three digits after it, more than zeros before.
@@ -113,7 +76,6 @@ TestCase {
         ]
     }
     function test_aFigureThatReadsEitherWayIsAsked(row) {
-        compare(typed(row.text, row.loc), row.text)
         compare(Units.inputError(row.text, row.loc), row.message)
         compare(Units.normalizeInput(row.text, row.loc), "")
         compare(lepta(row.text, row.loc), "")
@@ -138,9 +100,8 @@ TestCase {
         compare(lepta(row.text, row.loc), row.lepta)
     }
 
-    // What used to be dropped key by key, leaving a smaller amount ("1,000.50" left "1,00050",
-    // 1.0005), stays as typed and is no amount, with the reason.
-    function test_groupingStaysAsTypedAndIsRefused_data() {
+    // Digit grouping and a tenth decimal: no amount, with the reason.
+    function test_groupingIsRefused_data() {
         const grouping = "Use one decimal mark, with no digit grouping."
         return [
             { tag: "en 1,000.50", loc: en, text: "1,000.50", message: grouping },
@@ -152,24 +113,27 @@ TestCase {
               message: "No more than 9 digits after the decimal mark." },
         ]
     }
-    function test_groupingStaysAsTypedAndIsRefused(row) {
-        compare(typed(row.text, row.loc), row.text)
+    function test_groupingIsRefused(row) {
         compare(Units.inputError(row.text, row.loc), row.message)
         compare(Units.normalizeInput(row.text, row.loc), "")
         compare(lepta(row.text, row.loc), "")
     }
 
-    // What can't change an amount is refused as it's typed; text set another way is no amount.
+    // Anything but digits and marks. A validator used to drop these as they were typed: "-1"
+    // left 1, "1e3" 13, and Arabic's decimal mark on a Spanish system "0٫01" left 1.
     function test_otherCharacters_data() {
         return [
-            { tag: "space", text: "1 000", kept: "1000" },
-            { tag: "symbol", text: "5 TestToken", kept: "5" },
-            { tag: "minus", text: "-1", kept: "1" },
-            { tag: "letters", text: "abc", kept: "" },
+            { tag: "minus", text: "-1" },
+            { tag: "exponent", text: "1e3" },
+            { tag: "negative exponent", text: "1e-3" },
+            { tag: "another locale's mark", text: "0٫01" },
+            { tag: "space", text: "1 000" },
+            { tag: "apostrophe", text: "1'000" },
+            { tag: "symbol", text: "5 TestToken" },
+            { tag: "letters", text: "abc" },
         ]
     }
     function test_otherCharacters(row) {
-        compare(typed(row.text, es), row.kept)
         compare(Units.inputError(row.text, es), "Only digits and one decimal mark.")
         compare(Units.normalizeInput(row.text, es), "")
         compare(Units.normalizeInput(row.text, en), "")

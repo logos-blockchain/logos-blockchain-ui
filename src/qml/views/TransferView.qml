@@ -235,9 +235,6 @@ ColumnLayout {
                 objectName: "transferAmountField"
                 rightPadding: unitLabel.width + 2 * Theme.spacing.medium
                 placeholderText: "0" + Qt.locale().decimalPoint + "00"
-                validator: RegularExpressionValidator {
-                    regularExpression: Units.inputRegExp(Qt.locale())
-                }
 
                 LogosText {
                     id: unitLabel

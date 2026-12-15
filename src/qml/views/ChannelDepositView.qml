@@ -550,9 +550,6 @@ ColumnLayout {
                     objectName: "depositMaxFeeField"
                     Layout.fillWidth: true
                     placeholderText: qsTr("Maximum transaction fee (%1)").arg(Units.SYMBOL)
-                    validator: RegularExpressionValidator {
-                        regularExpression: Units.inputRegExp(Qt.locale())
-                    }
                 }
                 LogosText {
                     objectName: "depositMaxFeeError"
@@ -719,6 +716,7 @@ ColumnLayout {
 
         // Steps 0 & 1: Next
         LogosButton {
+            objectName: "depositNextButton"
             text: qsTr("Next")
             visible: d.step < 2
             enabled: d.canAdvance()

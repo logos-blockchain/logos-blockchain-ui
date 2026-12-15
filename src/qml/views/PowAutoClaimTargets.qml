@@ -232,9 +232,6 @@ ColumnLayout {
             visible: !noCapSwitch.checked
             text: Units.formatInput(root.defaultThreshold)
             placeholderText: qsTr("Target balance (%1)").arg(Units.SYMBOL)
-            validator: RegularExpressionValidator {
-                regularExpression: Units.inputRegExp(Qt.locale())
-            }
         }
 
         Item {

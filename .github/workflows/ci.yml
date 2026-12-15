@@ -56,7 +56,7 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Units.js takes "." and "," as the decimal mark, drops nothing typed, and asks about a figure that reads either way
+      - name: Units.js takes "." and "," as the decimal mark, and refuses in words what is no amount, a figure that reads either way included
         run: nix build -L .#checks.x86_64-linux.units
 
   intent-provider:
