@@ -1338,6 +1338,10 @@ void BlockchainBackend::onContextReady()
                     setBlockStreamEnded(true);
                     return;
                 }
+                // A node that was running before this backend loaded, when the
+                // check at load waits behind a busy module.
+                if (status() == NotStarted)
+                    adoptRunningNode();
                 // A module pushing blocks is alive, whatever the liveness probe
                 // makes of it. The probe can only ask the transport; this is the
                 // module itself doing work, so it outranks a missed probe and
@@ -1369,6 +1373,8 @@ void BlockchainBackend::onContextReady()
         setError(QStringLiteral("Failed to subscribe to events"));
     }
 
+    // Before the view offers Start: the node may already be running.
+    attachIfRunning();
 
     qDebug() << "BlockchainBackend: initialized";
 }
@@ -3478,21 +3484,62 @@ void BlockchainBackend::startBlockchain()
 
             const LogosResult r = result::toLogosResult(reply);
             if (r.success) {
-                self->setNodeRecovering(false);
-                self->setConfigState(ConfigOk);
-                self->setStatus(Running);
-                QTimer::singleShot(500, self.data(), [self]() {
-                    if (!self)
-                        return;
-                    self->refreshAccounts();
-                    self->seedAutoClaimFromConfig();
-                });
+                self->nodeIsUp();
+            } else if (r.error.toString().contains(QStringLiteral("already running"),
+                                                   Qt::CaseInsensitive)) {
+                self->attachIfRunning(r.error.toString());
             } else {
                 self->setError(r.error.toString());
                 if (self->configState() != ConfigOk && self->configState() != ConfigUnknown) {
                     self->stopBlockchain();
                 }
             }
+        },
+        Timeout(kNodeCallTimeoutMs));
+}
+
+void BlockchainBackend::nodeIsUp()
+{
+    setNodeRecovering(false);
+    setConfigState(ConfigOk);
+    setStatus(Running);
+    QPointer<BlockchainBackend> self(this);
+    QTimer::singleShot(500, this, [self]() {
+        if (!self)
+            return;
+        self->refreshAccounts();
+        self->seedAutoClaimFromConfig();
+    });
+}
+
+void BlockchainBackend::adoptRunningNode()
+{
+    m_runStartedAt = QDateTime::currentDateTimeUtc();
+    m_lastNodeLogWrite = QFileInfo(newestNodeLogPath()).lastModified();
+    nodeIsUp();
+}
+
+// The module answers get_cryptarchia_info only while its node runs. `otherwise`
+// is the error to show when it doesn't.
+void BlockchainBackend::attachIfRunning(const QString& otherwise)
+{
+    if (!m_blockchainClient)
+        return;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_cryptarchia_info"), QVariantList{},
+        [self, otherwise](QVariant reply) {
+            if (!self)
+                return;
+            const LogosResult r = result::toLogosResult(reply);
+            // A Stop pressed meanwhile wins. A block can reach Running first,
+            // without nodeIsUp's follow-ups: configState tells.
+            const bool waiting = self->status() == NotStarted || self->status() == Starting
+                || (self->status() == Running && self->configState() != ConfigOk);
+            if (r.success && waiting)
+                self->adoptRunningNode();
+            else if (!otherwise.isEmpty() && self->status() == Starting)
+                self->setError(otherwise);
         },
         Timeout(kNodeCallTimeoutMs));
 }
