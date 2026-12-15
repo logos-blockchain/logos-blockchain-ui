@@ -213,19 +213,17 @@ ColumnLayout {
             }
 
             LogosFormField {
+                objectName: "bridgeAmountBlock"
                 Layout.fillWidth: true
                 label: qsTr("Amount")
                 help: d.nodeReady && Units.format(fromPicker.balance).length > 0 ? qsTr("%1 available").arg(Units.format(fromPicker.balance)) : ""
-                error: d.overBalance ? qsTr("More than this account holds.") : ""
+                error: Units.inputError(amountField.text) || (d.overBalance ? qsTr("More than this account holds.") : "")
 
                 LogosTextField {
                     id: amountField
                     objectName: "bridgeAmount"
                     rightPadding: unitLabel.width + 2 * Theme.spacing.medium
                     placeholderText: "0" + Qt.locale().decimalPoint + "00"
-                    validator: RegularExpressionValidator {
-                        regularExpression: Units.inputRegExp(Qt.locale())
-                    }
 
                     LogosText {
                         id: unitLabel
@@ -322,7 +320,7 @@ ColumnLayout {
             spacing: Theme.spacing.small
 
             Repeater {
-                model: root.target ? [[qsTr("From"), d.fromAddress], [qsTr("Amount"), d.amountText + " " + Units.SYMBOL], [qsTr("To LEZ account"), d.targetName + " (" + d.targetSource + ")"], [qsTr("Deposit code"), String(root.target.depositCode || "")], [qsTr("Channel"), root.lezChannel]] : []
+                model: root.target ? [[qsTr("From"), d.fromAddress], [qsTr("Amount"), Units.format(d.amountLepta)], [qsTr("To LEZ account"), d.targetName + " (" + d.targetSource + ")"], [qsTr("Deposit code"), String(root.target.depositCode || "")], [qsTr("Channel"), root.lezChannel]] : []
                 delegate: ColumnLayout {
                     id: reviewRow
                     required property var modelData

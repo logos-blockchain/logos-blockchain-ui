@@ -56,7 +56,7 @@ ColumnLayout {
     function reset() {
         d.pendingAccount = ""
         noCapSwitch.checked = false
-        thresholdField.text = Units.formatPlain(root.defaultThreshold)
+        thresholdField.text = Units.formatInput(root.defaultThreshold)
         d.seed()
     }
 
@@ -160,7 +160,7 @@ ColumnLayout {
                 threshold: capped ? d.typedThreshold : d.noCapThreshold
             })
             d.pendingAccount = ""
-            thresholdField.text = Units.formatPlain(root.defaultThreshold)
+            thresholdField.text = Units.formatInput(root.defaultThreshold)
         }
     }
 
@@ -230,11 +230,8 @@ ColumnLayout {
             objectName: root.handlePrefix + "ThresholdField"
             Layout.fillWidth: true
             visible: !noCapSwitch.checked
-            text: Units.formatPlain(root.defaultThreshold)
+            text: Units.formatInput(root.defaultThreshold)
             placeholderText: qsTr("Target balance (%1)").arg(Units.SYMBOL)
-            validator: RegularExpressionValidator {
-                regularExpression: Units.inputRegExp(Qt.locale())
-            }
         }
 
         Item {
@@ -251,6 +248,17 @@ ColumnLayout {
                      && !d.alreadyAdded(d.pendingAccount)
             onClicked: d.addTarget()
         }
+    }
+
+    LogosText {
+        id: thresholdError
+        objectName: root.handlePrefix + "ThresholdError"
+        Layout.fillWidth: true
+        visible: thresholdField.visible && text.length > 0
+        text: Units.inputError(thresholdField.text)
+        color: Theme.palette.error
+        font.pixelSize: Theme.typography.secondaryText
+        wrapMode: Text.WordWrap
     }
 
     Repeater {

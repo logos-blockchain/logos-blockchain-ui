@@ -2,7 +2,9 @@ name: CI
 
 # What this repo can assert without a node or Basecamp: the view asks and answers no intent
 # (the backend does, through intents_module), the intents' bookkeeping, the backend module
-# taking deliveries, and the block list read through a replica as Basecamp reads it. The UI tests (`nix run .#ui-tests`) need Basecamp and run locally.
+# taking deliveries, the block list read through a replica as Basecamp reads it, and how the
+# amount fields read what's typed. The UI tests (`nix run .#ui-tests`) need Basecamp and run
+# locally.
 
 on:
   pull_request:
@@ -44,6 +46,18 @@ jobs:
 
       - name: Replicas opened while blocks stream in, as a reopen during a sync does
         run: nix build -L .#checks.x86_64-linux.block-model-replica
+
+  units:
+    name: amounts as typed, under Qt's own locales (nix flake check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Units.js takes "." and "," as the decimal mark, and refuses in words what is no amount, a figure that reads either way included
+        run: nix build -L .#checks.x86_64-linux.units
 
   intent-provider:
     name: the backend module takes deliveries (nix flake check)

@@ -86,6 +86,61 @@ test("transfer: a From account's row is as tall as the account it shows", async 
   }
 });
 
+// A QML block that empties the amount field and types `text` into it key by key. insert() goes through
+// a validator as a keystroke does (tests/amounts.mjs checks), so a field that drops a key
+// holds less than was typed.
+const typeAmount = (text) => `{
+    const input = transferAmountField.textInput
+    transferAmountField.text = ""
+    for (const c of ${JSON.stringify(text)}) input.insert(input.cursorPosition, c)
+}`;
+
+// #140: "0.01" sent 1 TestToken on a system whose decimal mark is ",": the field dropped the
+// ".". Every key typed stays now, "." and "," are both the decimal mark, and what isn't an
+// amount, a figure that reads either way included, is refused in words and Send waits.
+test("transfer: the field keeps what's typed, takes '.' and ',' as the decimal mark, and refuses what isn't an amount", async (app) => {
+  await transferShown(app);
+  const typed = async (text) => {
+    const form = JSON.parse(await onTransfer(app, `(function () {
+        ${typeAmount(text)}
+        return JSON.stringify({ held: transferAmountField.text, lepta: d.amountLepta, send: transferButton.enabled })
+    })()`));
+    form.error = await evalOn(app, "objectName", "transferAmountBlock", "error");
+    return form;
+  };
+  // Positive control: the form takes a send at all.
+  expectEqual((await typed("1")).send, true, "Send for 1");
+
+  for (const text of ["0.01", "0,01"]) {
+    const r = await typed(text);
+    expectEqual(r.held, text, `the field after ${text}`);
+    expectEqual(r.lepta, "10000000", `the amount for ${text}`);
+    expectEqual(r.error, "", `the error for ${text}`);
+    expectEqual(r.send, true, `Send for ${text}`);
+  }
+
+  const point = await onTransfer(app, "Qt.locale().decimalPoint");
+  const other = point === "," ? "." : ",";
+  const only = "Only digits and one decimal mark.";
+  const cases = [
+    [`1${other}000`, `1${other}000 could be 1 or 1000. Type the one you mean.`],
+    [`1${other}000${point}5`, "Use one decimal mark, with no digit grouping."],
+    ["-1", only],
+    ["1e3", only],
+    ["1e-3", only],
+  ];
+  for (const [text, error] of cases) {
+    const r = await typed(text);
+    expectEqual(r.held, text, `the field after ${text}`);
+    expectEqual(r.lepta, "", `the amount for ${text}`);
+    expectEqual(r.error, error, `the error for ${text}`);
+    expectEqual(r.send, false, `Send for ${text}`);
+  }
+
+  // Written without the mark, it's a thousand, which this account doesn't hold.
+  expectEqual((await typed("1000")).error, "More than this account holds.", "the error for 1000");
+});
+
 // "Transfer failed: …" (and "Transaction sent") used to stay until the next successful send,
 // through any edit of the form.
 test("transfer: the last send's outcome clears when the form changes or a new send starts", async (app) => {
@@ -110,9 +165,28 @@ test("transfer: the last send's outcome clears when the form changes or a new se
   cleared(await after(`d.pickedFrom = "${SECOND}"`), "another From account");
 
   // Same form, a new send: the old outcome goes before the new one comes back. This really
-  // sends; with no node its reply is an error, landing after this check: keep this test last.
+  // sends; with no node its reply is an error, landing after this check: keep the sends last.
   await after(`root.setTransferError("boom")`);
   cleared(await after(`transferButton.clicked()`), "Send");
+});
+
+// What Send passes on (#140): the amount typed, key by key with the other mark, as canonical
+// tokens. This really sends too.
+test("transfer: Send passes on the amount typed", async (app) => {
+  await transferShown(app);
+  const point = await onTransfer(app, "Qt.locale().decimalPoint");
+  const other = point === "," ? "." : ",";
+  const sent = await onTransfer(app, `(function () {
+      ${typeAmount(`0${other}01`)}
+      if (!transferButton.enabled) return "Send is off"
+      let amount = null
+      const capture = function (from, to, a) { amount = a }
+      root.transferRequested.connect(capture)
+      transferButton.clicked()
+      root.transferRequested.disconnect(capture)
+      return amount
+  })()`);
+  expectEqual(sent, "0.01", "the amount Send passes on");
 });
 
 await run();
