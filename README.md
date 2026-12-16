@@ -124,7 +124,7 @@ Params and answers for a LEZ account: `{ account_id, account_id_hex, key_commitm
 deposit_code, channel_id?, sequencer?, label? }`. Only `deposit_code` (base58 of LEZ's
 `DepositMetadata`) decides where tokens go; the channel is always this build's.
 
-Release providers and requesters together: the LEZ wallet (`lez_wallet_ui`) asks
+Release providers and requesters together: the LEZ App (`lez_wallet_ui`) asks
 `blockchain.bridge` and `blockchain.receive_address` and answers `lez.choose_deposit_account`,
 from its backend too. A version of it that still asks from its view reaches nobody here.
 
