@@ -113,7 +113,7 @@ Rectangle {
             } else if (state === "refused") {
                 bridge.refuse(bridge.refusalText(String(ask.refused || ""), ""))
             } else if (ask.error === "unavailable") {
-                bridge.note = qsTr("No installed app can give a LEZ account. Install LEZ Wallet from Package Manager, then try again.")
+                bridge.note = qsTr("No installed app can give a LEZ account. Install the LEZ App from Package Manager, then try again.")
             } else if (ask.error === "unreachable") {
                 bridge.note = qsTr("Couldn't ask the other apps: Basecamp didn't answer. Try again.")
             } else if (ask.error !== "cancelled") {
