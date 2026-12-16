@@ -236,6 +236,73 @@ test("bridge: the progress stays on the page when the form is taller than it", a
     throw new Error(`the progress spans ${p.top}..${p.bottom} px, the page ${page.top}..${page.bottom} px`);
 });
 
+// After a deposit on a short page, the outcome under the form took the form's height: Review bridge
+// sat past the form's clipped edge and the note-limit line ran into the outcome, in a 1280x800
+// Basecamp window and at a phone's width (RC test 2026-12-16, item 6). Now the outcome scrolls with
+// the form, under Review bridge, and is scrolled into view when it arrives.
+test("bridge: after a deposit on a short page, Review bridge and the outcome are both in view", async (app) => {
+  await viewReady(app);
+  await onView(app, `(function () {
+      root.closeSetup()
+      for (let i = 0; i < sectionTabs.count; ++i) { const t = sectionTabs.itemAt(i); if (t && t.objectName === "tabWallet") sectionTabs.currentIndex = i }
+      walletView.showBridge()
+      return true
+  })()`);
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeView", "visible") !== true) throw new Error("Bridge not on screen yet");
+  }, { timeout: 30000, interval: 300, description: "the Bridge section on screen" });
+  // As short as the page in a 1280x800 Basecamp window, as above.
+  const margin = await onNamed(app, "bridgeView", `(function () {
+      const before = parent.anchors.bottomMargin
+      parent.anchors.bottomMargin += parent.height - 460
+      return before
+  })()`);
+  const LEZ_ID = "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e";
+  const DONE = `{ active: false, step: "done", amountLepta: "10000000", to: "${LEZ_ID}", hash: "${"12".repeat(32)}" }`;
+  try {
+    await onNamed(app, "bridgeAmount", `(function () {
+        root.nodeRunning = true
+        root.nodeOffReason = ""
+        root.accountRows = [{ address: "${ACCOUNT}", label: "Test" }]
+        root.accountBalances = ({ "${ACCOUNT}": "6686692654" })
+        root.noteLimits = ({ "${ACCOUNT}": { limited: true, noteCount: 645, maxOneTxLepta: "5472444612",
+                                           limitsByRound: ["5472444612", "6686692654"], planComplete: true } })
+        root.target = { accountId: "${LEZ_ID}", label: "", depositCode: "${DEPOSIT_CODE}", source: "" }
+        root.targetNote = ""
+        root.channelCheck = "ok"
+        d.pickedFrom = "${ACCOUNT}"
+        amountField.text = "0.01"
+        return true
+    })()`);
+    // The app's width in a desktop window, then in a 390 px one beside Basecamp's sidebar.
+    for (const width of [0, 290]) {
+      const where = width ? `${width} px wide` : "full width";
+      await onView(app, width ? `root.anchors.fill = undefined; root.width = ${width}; true` : "root.anchors.fill = root.parent; true");
+      await onNamed(app, "bridgeAmount", `(function () { root.bridgeState = ({}); root.bridgeState = ${DONE}; return true })()`);
+      let g = null;
+      await app.waitFor(async () => {
+        g = JSON.parse(await onNamed(app, "bridgeAmount", `(function () {
+            function r(it) { const p = it.mapToItem(null, 0, 0); return { top: p.y, bottom: p.y + it.height } }
+            let review = null
+            for (let i = 0; i < form.children.length; ++i) if (form.children[i].objectName === "reviewBridge") review = form.children[i]
+            return JSON.stringify({ view: r(formScroll), review: r(review), result: r(resultNotice),
+                shown: resultNotice.visible, content: formScroll.contentItem.contentHeight })
+        })()`));
+        if (!g.shown) throw new Error(`${where}: no outcome yet`);
+        if (g.result.top < g.review.bottom - 0.5)
+          throw new Error(`${where}: the outcome starts at ${g.result.top} px, above Review bridge's bottom (${g.review.bottom} px)`);
+        if (g.review.top < g.view.top - 0.5 || g.result.bottom > g.view.bottom + 0.5)
+          throw new Error(`${where}: Review bridge ${g.review.top}..${g.review.bottom} and the outcome ..${g.result.bottom} px, the form's view ${g.view.top}..${g.view.bottom} px`);
+      }, { timeout: 5000, interval: 250, description: `Review bridge and the outcome in view, ${where}` });
+      // The form and its outcome must not fit, or this case proves nothing.
+      if (!(g.content > g.view.bottom - g.view.top)) throw new Error(`${where}: it all fits the ${g.view.bottom - g.view.top} px view`);
+    }
+  } finally {
+    await onView(app, "root.anchors.fill = root.parent; true");
+    await onNamed(app, "bridgeView", `(function () { parent.anchors.bottomMargin = ${margin}; return true })()`);
+  }
+});
+
 // LEZ credits a deposit once it sees it in a block, before L1 finality (logos-docs#753), so
 // the outcome doesn't promise a 10-hour wait (#134).
 test("bridge: a submitted deposit says LEZ usually credits it within minutes", async (app) => {
