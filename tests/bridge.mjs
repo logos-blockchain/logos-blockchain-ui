@@ -65,7 +65,7 @@ test("bridge: each lez.choose_deposit_account outcome shows once, in words", asy
       out.okNote = bridge.note
       return JSON.stringify(out)
   })()`));
-  if (!/^No installed app can give a LEZ account/.test(r.unavailable)) throw new Error(`unavailable: ${r.unavailable}`);
+  expectEqual(r.unavailable, "No installed app can give a LEZ account. Install the LEZ App from Package Manager, then try again.", "no app gives a LEZ account");
   expectEqual(r.again, "", "the same outcome again");
   expectEqual(r.asking, "", "while asking");
   expectEqual(r.cancelled, "", "a cancel");
