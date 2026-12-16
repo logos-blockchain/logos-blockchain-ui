@@ -43,7 +43,7 @@ class BlockchainBackend
     // config generated without these is a node that never finds the chain.
     PROP(QStringList bootstrapPeers READONLY)
     // The LEZ channel a deposit can be pre-filled with, read from the same
-    // metadata.json. Neither the LEZ wallet nor the indexer publishes the
+    // metadata.json. Neither the LEZ App nor the indexer publishes the
     // channel id, so a build that targets a known LEZ deployment carries it
     // here; empty means the deposit view offers no preset at all.
     PROP(QString lezChannelId READONLY)
