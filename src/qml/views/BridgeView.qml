@@ -26,10 +26,15 @@ ColumnLayout {
     // A LogosNotice.Severity for the banner above.
     property int nodeOffSeverity: LogosNotice.Info
     // The LEZ account to bridge into, as BlockchainView accepted it:
-    // {accountId, label, depositCode, source} or null. `source` is the host-attested
-    // name of the app that filled it in (blockchain.bridge), or "" when the person
-    // picked the app themselves (lez.choose_deposit_account).
+    // {accountId, label, depositCode, source} or null. `accountId` is the account the code
+    // pays, as the backend worked it out; `label` is the app's own name for it, which nothing
+    // can check. `source` is the host-attested name of the app that filled it in
+    // (blockchain.bridge), or "" when the person picked the app themselves
+    // (lez.choose_deposit_account).
     property var target: null
+    // A review is of one account: another request closes it, or Confirm would pay an account the
+    // person hasn't reviewed.
+    onTargetChanged: reviewDialog.close()
     // Why the last account request gave nothing, or a request that was refused.
     property string targetNote: ""
     // This build's LEZ channel (metadata lez_channel_id); the only one a deposit goes to.
@@ -81,8 +86,12 @@ ColumnLayout {
         // as "insufficient".
         readonly property bool overBalance: /^[0-9]+$/.test(fromPicker.balance) && Units.compareLepta(d.amountLepta, fromPicker.balance) > 0
 
-        readonly property string targetName: root.target ? String(root.target.label || root.target.accountId || "") : ""
+        readonly property string targetAddress: root.target ? String(root.target.accountId || "") : ""
+        readonly property string targetName: root.target ? String(root.target.label || "") : ""
         readonly property string targetSource: root.target ? (String(root.target.source || "").length > 0 ? qsTr("Named by %1").arg(root.target.source) : qsTr("Named by the app you picked")) : ""
+        // Under the address in the review; and the account as the progress names it.
+        readonly property string targetNamed: d.targetName.length > 0 ? d.targetName + " (" + d.targetSource + ")" : d.targetSource
+        readonly property string targetShort: d.targetName.length > 0 ? d.shortId(d.targetName) + " (" + d.shortId(d.targetAddress) + ")" : d.targetAddress
 
         readonly property bool canReview: d.nodeReady && !d.bridging && d.fromAddress.length > 0 && root.target !== null && root.channelCheck === "ok" && d.amountLepta.length > 0 && !d.overBalance && !noteLimit.overLimit && !noteLimit.combining
 
@@ -195,11 +204,26 @@ ColumnLayout {
                         visible: root.target !== null
                         spacing: Theme.spacing.small
 
-                        LogosText {
-                            objectName: "bridgeToName"
-                            // With no label it is the account id: one long word, broken anywhere.
-                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                            text: d.targetName
+                        ColumnLayout {
+                            spacing: 0
+
+                            LogosText {
+                                objectName: "bridgeToAddress"
+                                Layout.fillWidth: true
+                                // One long word, broken anywhere.
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                text: d.targetAddress
+                            }
+                            // Under the address and smaller: an app can send another account's
+                            // address as its name.
+                            LogosText {
+                                objectName: "bridgeToName"
+                                Layout.fillWidth: true
+                                visible: d.targetName.length > 0
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                text: d.targetName
+                                font.pixelSize: Theme.typography.secondaryText
+                            }
                         }
                         meta: [
                             LogosButton {
@@ -340,8 +364,9 @@ ColumnLayout {
             readonly property var dialog: reviewDialog
             spacing: Theme.spacing.small
 
+            // [caption, value, a note under it].
             Repeater {
-                model: root.target ? [[qsTr("From"), d.fromAddress], [qsTr("Amount"), Units.format(d.amountLepta)], [qsTr("To LEZ account"), d.targetName + " (" + d.targetSource + ")"], [qsTr("Deposit code"), String(root.target.depositCode || "")], [qsTr("Channel"), root.lezChannel]] : []
+                model: root.target ? [[qsTr("From"), d.fromAddress], [qsTr("Amount"), Units.format(d.amountLepta)], [qsTr("To LEZ account"), d.targetAddress, d.targetNamed], [qsTr("Deposit code"), String(root.target.depositCode || "")], [qsTr("Channel"), root.lezChannel]] : []
                 delegate: ColumnLayout {
                     id: reviewRow
                     required property var modelData
@@ -357,6 +382,13 @@ ColumnLayout {
                         text: reviewRow.modelData[1]
                         wrapMode: TextEdit.WrapAnywhere
                         font.family: Theme.typography.mono
+                        font.pixelSize: Theme.typography.secondaryText
+                    }
+                    LogosText {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: reviewRow.modelData[2] || ""
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         font.pixelSize: Theme.typography.secondaryText
                     }
                 }
@@ -383,10 +415,11 @@ ColumnLayout {
                 objectName: "bridgeConfirm"
                 variant: LogosButton.Variant.Primary
                 text: qsTr("Confirm & bridge")
-                // The checks again: the channel or the account can change while it's open.
-                enabled: d.canReview
+                // The checks again: the channel or the account can change while it's open. Only
+                // while it's fully open: a phone's sheet takes a moment to slide away.
+                enabled: reviewDialog.opened && d.canReview
                 onClicked: {
-                    root.bridgeRequested(d.fromAddress, d.amountText, String(root.target.depositCode || ""), d.targetName);
+                    root.bridgeRequested(d.fromAddress, d.amountText, String(root.target.depositCode || ""), d.targetShort);
                     reviewDialog.close();
                 }
             }

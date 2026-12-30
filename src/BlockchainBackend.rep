@@ -256,7 +256,8 @@ class BlockchainBackend
     SLOT(bool answerReceiveAddress(QString request, QString address))
     SLOT(void declineReceiveAddress(QString request))
     // blockchain.bridge, answered on arrival: { n, source, accountId, accountIdHex, label,
-    // depositCode }, or { n, source, refused: not_an_account|unknown_channel|bad_deposit_code }.
+    // depositCode }, or { n, source, refused: not_an_account|unknown_channel|bad_deposit_code|
+    // account_mismatch }. The account is the one the code pays; the label is the app's word.
     // The view opens Wallet → Bridge with it, then takeBridgeHandOff(n).
     PROP(QVariantMap bridgeHandOff READONLY)
     SLOT(void takeBridgeHandOff(int n))

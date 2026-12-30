@@ -14,8 +14,10 @@ const { test, run } = await import(resolve(root, "test-framework/framework.mjs")
 const PHONE = 290;
 const A1 = "aa".repeat(32), A2 = "bb".repeat(32), A3 = "cc".repeat(32);
 const DEPOSIT_CODE = "6nfWqVZUo1ur9fime3E12qnG6bkkhYGrodCKfwSmJYcNUv7";
-// A LEZ account id is base58 with no spaces: the longest word on these pages.
+// A LEZ account id is base58 with no spaces: the longest word on these pages, unless its name,
+// another app's text, is one.
 const LEZ_ACCOUNT = "8xQzLEZaccount1234567890abcdefGHJKLMNPQRSTUV";
+const LONG_NAME = "Savings".repeat(11);
 const HASH = "de".repeat(32);
 
 // Evaluated in the context of the object, so the ids of its file resolve.
@@ -180,6 +182,8 @@ test("narrow width: at a phone's width Bridge fits, in each of its states", asyn
   await view(app, `bridge.target = { accountId: "${LEZ_ACCOUNT}", label: "", depositCode: "${DEPOSIT_CODE}", source: "lez_wallet_ui" }; bridge.note = ""; bridge.channelCheck = "ok"`);
   await evalOn(app, "bridgeAmount", `amountField.text = "1.25"; true`);
   await nothingPastTheEdge(app, "Bridge, with an account named by another app");
+  await view(app, `bridge.target = { accountId: "${LEZ_ACCOUNT}", label: "${LONG_NAME}", depositCode: "${DEPOSIT_CODE}", source: "lez_wallet_ui" }`);
+  await nothingPastTheEdge(app, "Bridge, with a long name");
   await view(app, `bridge.channelCheck = "error"; bridge.channelCheckDetail = "no answer"`);
   await nothingPastTheEdge(app, "Bridge, the channel check failed");
   await view(app, `bridge.channelCheck = "ok"`);
@@ -192,10 +196,12 @@ test("narrow width: at a phone's width Bridge fits, in each of its states", asyn
   await nothingPastTheEdge(app, "Bridge, deposited");
   await view(app, `walletView.bridgeState = ({}); bridge.refuse("lez_wallet_ui asked to deposit into a channel this version doesn't know. Nothing was filled in.")`);
   await nothingPastTheEdge(app, "Bridge, a refused account");
+  await view(app, `bridge.refuse(bridge.refusalText("account_mismatch", "lez_wallet_ui"))`);
+  await nothingPastTheEdge(app, "Bridge, an account its code doesn't pay");
 });
 
 test("narrow width: at a phone's width the dialogs are bottom sheets, and fit", async (app) => {
-  await view(app, `bridge.target = { accountId: "${LEZ_ACCOUNT}", label: "", depositCode: "${DEPOSIT_CODE}", source: "" }; bridge.note = ""; bridge.channelCheck = "ok"`);
+  await view(app, `bridge.target = { accountId: "${LEZ_ACCOUNT}", label: "${LONG_NAME}", depositCode: "${DEPOSIT_CODE}", source: "" }; bridge.note = ""; bridge.channelCheck = "ok"`);
   await evalOn(app, "bridgeAmount", "reviewDialog.open()");
   try {
     await app.waitFor(async () => {

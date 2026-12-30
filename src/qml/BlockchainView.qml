@@ -39,7 +39,8 @@ Rectangle {
     QtObject {
         id: bridge
 
-        // {accountId, label, depositCode, source} or null; `source` is the asking app's name
+        // {accountId, label, depositCode, source} or null; `accountId` is the account the code
+        // pays, `label` the app's own name for it, and `source` the asking app's name
         // (blockchain.bridge), or "" when the person picked the app (lez.choose_deposit_account).
         property var target: null
         property string note: ""
@@ -60,6 +61,8 @@ Rectangle {
                 return qsTr("%1 asked to deposit into a channel this version doesn't know. Nothing was filled in.").arg(app)
             if (why === "bad_deposit_code")
                 return qsTr("%1 gave a code that isn't a LEZ deposit code. Nothing was filled in.").arg(app)
+            if (why === "account_mismatch")
+                return qsTr("%1 named one LEZ account, but the tokens would go to a different one. Nothing was filled in or sent. Choose the account again. If this happens again, update both apps.").arg(app)
             return qsTr("%1 didn't give a LEZ account.").arg(app)
         }
 

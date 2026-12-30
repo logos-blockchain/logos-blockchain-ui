@@ -99,7 +99,7 @@ logos-blockchain-ui/
     ├── BlockchainBackend.rep       # RemoteObject interface
     ├── BlockchainBackend.h/cpp     # Business logic, run as the core module blockchain_ui_backend
     ├── BlockchainIntents.h/cpp     # The intents it answers and asks, through intents_module
-    ├── LezTarget.h/cpp             # Checks a LEZ account another app names (deposit code, channel)
+    ├── LezTarget.h/cpp             # Checks a LEZ account another app names (deposit code, account, channel)
     ├── PickBook.h                  # blockchain.receive_address waiting for the person
     ├── AccountsModel.h/cpp         # QAbstractListModel for accounts
     ├── LogModel.h/cpp              # QAbstractListModel for logs
@@ -116,13 +116,17 @@ backend's own `metadata.json`, which `intents_module` reads.
 
 | Intent | Direction | What the requester gets back |
 |---|---|---|
-| `blockchain.bridge` | provided, a hand-off | Answered on arrival. `ok` (data `{}`): the Bridge page is open with the LEZ account as the recipient, named by the asking app; nothing is sent until the person reviews and confirms there. `bad_request`: the params aren't a LEZ account this build can deposit into (no deposit code LEZ credits, or a `channel_id` other than this build's `lez_channel_id`); the page says why. |
+| `blockchain.bridge` | provided, a hand-off | Answered on arrival. `ok` (data `{}`): the Bridge page is open with the LEZ account as the recipient, named by the asking app; nothing is sent until the person reviews and confirms there. `bad_request`: the params aren't a LEZ account this build can deposit into (no deposit code LEZ credits, an `account_id` or `account_id_hex` that isn't the account the code pays, or a `channel_id` other than this build's `lez_channel_id`); the page says why. |
 | `blockchain.receive_address` | provided | Waits for the person to pick one of this wallet's accounts in a dialog naming the asking app: `{ "address": "<64 hex>", "label": "<the wallet's name for it>" }`. `cancelled` when they close it, when a newer request takes the dialog over, or when the app closes. One left unanswered is dropped when `intents_module` gives up on it (10 minutes). |
 | `lez.choose_deposit_account` | used, from Bridge's "Choose LEZ account" | The account is checked as a `blockchain.bridge` request is, and fills To. |
 
 Params and answers for a LEZ account: `{ account_id, account_id_hex, key_commitment_hex,
 deposit_code, channel_id?, sequencer?, label? }`. Only `deposit_code` (base58 of LEZ's
-`DepositMetadata`) decides where tokens go; the channel is always this build's.
+`DepositMetadata`) decides where tokens go; the channel is always this build's. The app works
+out the account the code pays, as LEZ v0.4 does, and shows that one: `account_id` (base58) and
+`account_id_hex` are checked against it, and a request naming another account is refused. `label`
+can't be checked, so it shows as the asking app's word, under the address: one line, without
+control or direction characters, cut at 80.
 
 Release providers and requesters together: the LEZ App (`lez_wallet_ui`) asks
 `blockchain.bridge` and `blockchain.receive_address` and answers `lez.choose_deposit_account`,

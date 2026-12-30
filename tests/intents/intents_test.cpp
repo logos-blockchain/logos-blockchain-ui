@@ -2,6 +2,7 @@
 // answers (blockchain.bridge, blockchain.receive_address), the ask it makes
 // (lez.choose_deposit_account), the close and intents_module restarting. An answer ends another
 // app's request, so it has to arrive once, and the app's close has to wait for it.
+#include <QJsonArray>
 #include <QtTest>
 
 #include "BlockchainIntents.h"
@@ -14,18 +15,29 @@ const QString kChannel = QStringLiteral("04").repeated(32);
 const QString kOtherChannel = QStringLiteral("01").repeated(32);
 // base58 of 01 00 00 + a 32-byte key commitment: a public LEZ account.
 const QString kCode = QStringLiteral("6nfWqVZUo1ur9fime3E12qnG6bkkhYGrodCKfwSmJYcNUv7");
+// The account LEZ credits for kCode (both from testnet), and another account.
+const QString kAccount = QStringLiteral("FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e");
+const QString kAccountHex = QStringLiteral("dae3ce8c37103c1cf1a4a8d45f96e99728b1c30860d4d3e7ff96467c89a14dad");
+const QString kOtherAccount = QStringLiteral("9QVpzdnTsGgae4U6Jjqye6wi3AD59sfDcMNbMv2zf9aH");
+const QString kOtherAccountHex = QStringLiteral("7ce27308bf7ea791693c11156a4a9679b7968c6beb48309e098f16568e043a0a");
 // base58 of 01 00 + 32 bytes: the pre-key-rotation shape LEZ v0.4.1 no longer credits.
 const QString kOldShapeCode = QStringLiteral("2K7GpVJfuEHRr9Xmr4QJt8c7CHtSux3vLeG6dCLfjTkbi4");
 const QString kMine = QStringLiteral("cd").repeated(32);
 const QString kNotMine = QStringLiteral("ef").repeated(32);
 
+QString json(const QJsonObject &o)
+{
+    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+// kCode's account, with `code` in its place.
 QString target(const QString &code, const QString &channel = QString())
 {
-    QJsonObject o{{"account_id", "acct"}, {"account_id_hex", QStringLiteral("AB").repeated(32)},
-                  {"key_commitment_hex", QStringLiteral("11").repeated(32)}, {"deposit_code", code},
-                  {"label", "Savings"}};
+    QJsonObject o{{"account_id", kAccount}, {"account_id_hex", kAccountHex.toUpper()},
+                  {"key_commitment_hex", "dc8ddc9f560597cb388d14d73303c06f7f0fb2e315a55b0d91107f201906c0ec"},
+                  {"deposit_code", code}, {"label", "Savings"}};
     if (!channel.isEmpty()) o.insert("channel_id", channel);
-    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return json(o);
 }
 
 QString settled(bool ok, const QString &dataOrError)
@@ -84,7 +96,8 @@ private slots:
         const QVariantMap h = in->bridgeHandOff();
         QCOMPARE(h.value("source").toString(), QStringLiteral("lez_wallet_ui"));
         QCOMPARE(h.value("depositCode").toString(), kCode);
-        QCOMPARE(h.value("accountId").toString(), QStringLiteral("acct"));
+        QCOMPARE(h.value("accountId").toString(), kAccount);
+        QCOMPARE(h.value("accountIdHex").toString(), kAccountHex);
         QCOMPARE(h.value("label").toString(), QStringLiteral("Savings"));
         QVERIFY(!h.contains("refused"));
         const int n = h.value("n").toInt();
@@ -124,6 +137,92 @@ private slots:
             QCOMPARE(in->bridgeHandOff().value("refused").toString(), c.second);
             QCOMPARE(in->bridgeHandOff().value("source").toString(), QStringLiteral("lez_wallet_ui"));
             QVERIFY(!in->bridgeHandOff().contains("depositCode"));
+        }
+    }
+
+    // An account the deposit code doesn't pay into, in either form: the review would show one
+    // account while the tokens went to another (#150).
+    void anAccountTheCodeDoesNotPayIsRefused() {
+        const QList<QJsonObject> cases{
+            {{"account_id", kOtherAccount}, {"account_id_hex", kOtherAccountHex}},
+            {{"account_id", kOtherAccount}},
+            {{"account_id_hex", kOtherAccountHex}},
+            {{"account_id", kAccount}, {"account_id_hex", kOtherAccountHex}},
+            {{"account_id", kOtherAccount}, {"account_id_hex", kAccountHex}},
+            {{"account_id", "Savings"}},
+            {{"account_id", QJsonArray{kAccount}}},
+        };
+        int i = 0;
+        for (QJsonObject o : cases) {
+            o.insert("deposit_code", kCode);
+            o.insert("label", "Savings");
+            const QString d = QStringLiteral("other%1").arg(++i);
+            in->deliver(d, "blockchain.bridge", json(o), "lez_wallet_ui_backend");
+            QTRY_COMPARE_WITH_TIMEOUT(answers(d), 1, 2000);
+            QVERIFY2(!answer(d).ok, qPrintable(json(o)));
+            QCOMPARE(answer(d).error, QStringLiteral("bad_request"));
+            QCOMPARE(in->bridgeHandOff().value("refused").toString(), QStringLiteral("account_mismatch"));
+            QVERIFY(!in->bridgeHandOff().contains("depositCode"));
+        }
+    }
+
+    // The account shown is the one LEZ credits, worked out from the code: with none named, with
+    // one form of it, and for both kinds of code. The ids are LEZ's own: a testnet account, the
+    // one in its for_initial_key test, and its signature program's.
+    void theAccountShownIsTheOneTheCodePays() {
+        const QList<QPair<QJsonObject, QString>> cases{
+            {{{"deposit_code", kCode}}, kAccount},
+            {{{"deposit_code", kCode}, {"account_id", ""}, {"account_id_hex", QJsonValue::Null}}, kAccount},
+            {{{"deposit_code", kCode}, {"account_id", kAccount}}, kAccount},
+            {{{"deposit_code", kCode}, {"account_id_hex", kAccountHex}}, kAccount},
+            {{{"deposit_code", "6nfGTyUPQ8oJ9V3tAdaRzYrgcYdmJ6vuPMsXYJtsWugWezr"}},
+             "N2k68narJVM21VGmt8V6nM5o9E38ASXxAwvLZzt7XjE"},
+            {{{"deposit_code", "PmUKCFtsN5cEMqa2RqCDbPEffaFK2VZToCmfK8D2uRYg7NHvN5r4zZFDWgz8bSTpuzhtfdEdhTatxgv5xPHiJD1cb"}},
+             "4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"},
+            // An id with a leading zero byte.
+            {{{"deposit_code", "6nfPbfNUzKNQ8mzCzYVooomkTDErYNXAt2geAv8UifXVffV"}, {"account_id_hex", "00377cb7459e5334f7a9e03221b3514f17585c60757c45595df05cf9cbbf5ece"}},
+             "1r5F2fcnsuySztg1qprJ3d8BHV1WkBQnqx8V5PwSRLR"},
+        };
+        int i = 0;
+        for (const auto &c : cases) {
+            const QString d = QStringLiteral("shown%1").arg(++i);
+            in->deliver(d, "blockchain.bridge", json(c.first), "some_app");
+            QTRY_COMPARE_WITH_TIMEOUT(answers(d), 1, 2000);
+            QVERIFY2(answer(d).ok, qPrintable(json(c.first)));
+            QCOMPARE(in->bridgeHandOff().value("accountId").toString(), c.second);
+        }
+    }
+
+    // The name is the asking app's word: one line, and not so long that it buries the rest.
+    void aNameIsShownOnOneShortLine() {
+        in->deliver("n1", "blockchain.bridge",
+                    json({{"deposit_code", kCode}, {"label", "Savings\n\nTo LEZ account\n" + kOtherAccount}}), "x");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("n1"), 1, 2000);
+        QCOMPARE(in->bridgeHandOff().value("label").toString(), "Savings To LEZ account " + kOtherAccount);
+        in->deliver("n2", "blockchain.bridge",
+                    json({{"deposit_code", kCode}, {"label", QStringLiteral("x").repeated(5000)}}), "x");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("n2"), 1, 2000);
+        QCOMPARE(in->bridgeHandOff().value("label").toString(), QStringLiteral("x").repeated(79) + QChar(0x2026));
+    }
+
+    // Nor can it hide or reorder text: no control or direction characters (a right-to-left
+    // override, an isolate, a bell, a zero-width space, a tag character beyond the BMP). Cut, it
+    // keeps whole characters, also those of two UTF-16 units.
+    void aNameHasNoHiddenCharactersAndIsCutBetweenCharacters() {
+        const QString smile = QString::fromUtf8("\xF0\x9F\x98\x80");
+        const QList<QPair<QString, QString>> cases{
+            {QString::fromUtf8("My \u202E \u2066Sav\u0007ings\u200B \U000E0041"), "My Savings"},
+            {QString::fromUtf8("\u202E\u200B"), ""},
+            {QStringLiteral("x").repeated(78) + smile, QStringLiteral("x").repeated(78) + smile},
+            {QStringLiteral("x").repeated(78) + smile.repeated(2), QStringLiteral("x").repeated(78) + QChar(0x2026)},
+            {QStringLiteral("x").repeated(77) + smile.repeated(2), QStringLiteral("x").repeated(77) + smile + QChar(0x2026)},
+        };
+        int i = 0;
+        for (const auto &c : cases) {
+            const QString d = QStringLiteral("hidden%1").arg(++i);
+            in->deliver(d, "blockchain.bridge", json({{"deposit_code", kCode}, {"label", c.first}}), "x");
+            QTRY_COMPARE_WITH_TIMEOUT(answers(d), 1, 2000);
+            QCOMPARE(in->bridgeHandOff().value("label").toString(), c.second);
         }
     }
 
@@ -393,6 +492,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(askState(), QStringLiteral("ok"), 2000);
         const QVariantMap t = in->lezAccountAsk().value("target").toMap();
         QCOMPARE(t.value("depositCode").toString(), kCode);
+        QCOMPARE(t.value("accountId").toString(), kAccount);
         QCOMPARE(t.value("source").toString(), QString());
         QCOMPARE(in->lezAccountAsk().value("n").toInt(), n);
         // A second settled for the same request ends nothing again.
@@ -407,6 +507,14 @@ private slots:
         port->results["h1"] = settled(true, target(kCode, kOtherChannel));
         QTRY_COMPARE_WITH_TIMEOUT(askState(), QStringLiteral("refused"), 2000);
         QCOMPARE(in->lezAccountAsk().value("refused").toString(), QStringLiteral("unknown_channel"));
+    }
+
+    void anAnswerNamingAnotherAccountIsRefused() {
+        in->askLezAccount();
+        port->results["h1"] = settled(true, json({{"account_id", kOtherAccount}, {"deposit_code", kCode}}));
+        QTRY_COMPARE_WITH_TIMEOUT(askState(), QStringLiteral("refused"), 2000);
+        QCOMPARE(in->lezAccountAsk().value("refused").toString(), QStringLiteral("account_mismatch"));
+        QVERIFY(!in->lezAccountAsk().contains("target"));
     }
 
     void aProvidersErrorReachesTheView() {

@@ -12,6 +12,8 @@ const CHANNEL = "04".repeat(32);
 // base58 of 01 00 00 + a 32-byte key commitment: a public LEZ account.
 const DEPOSIT_CODE = "6nfWqVZUo1ur9fime3E12qnG6bkkhYGrodCKfwSmJYcNUv7";
 const ACCOUNT = "ab".repeat(32);
+// The account LEZ credits for DEPOSIT_CODE.
+const LEZ_ID = "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e";
 
 // Evaluated in the context of the object, so that file's ids resolve. The view's root
 // is found by its own property: it sets no objectName.
@@ -60,7 +62,10 @@ test("bridge: each lez.choose_deposit_account outcome shows once, in words", asy
       out.unreachable = bridge.note
       bridge.showAsk({ n: 1004, state: "refused", refused: "bad_deposit_code" })
       out.refused = bridge.note
-      bridge.showAsk({ n: 1005, state: "ok", target: { accountId: "acct", label: "", depositCode: "${DEPOSIT_CODE}", source: "" } })
+      bridge.showAsk({ n: 1005, state: "refused", refused: "account_mismatch" })
+      out.mismatch = bridge.note
+      out.mismatchFrom = bridge.refusalText("account_mismatch", "some_app")
+      bridge.showAsk({ n: 1006, state: "ok", target: { accountId: "acct", label: "", depositCode: "${DEPOSIT_CODE}", source: "" } })
       out.target = bridge.target
       out.okNote = bridge.note
       return JSON.stringify(out)
@@ -71,6 +76,8 @@ test("bridge: each lez.choose_deposit_account outcome shows once, in words", asy
   expectEqual(r.cancelled, "", "a cancel");
   if (!/^Couldn't ask the other apps/.test(r.unreachable)) throw new Error(`unreachable: ${r.unreachable}`);
   expectEqual(r.refused, "That app gave a code that isn't a LEZ deposit code. Nothing was filled in.", "a refused account");
+  expectEqual(r.mismatch, "That app named one LEZ account, but the tokens would go to a different one. Nothing was filled in or sent. Choose the account again. If this happens again, update both apps.", "an account the code doesn't pay");
+  expectEqual(r.mismatchFrom, r.mismatch.replace("That app", "some_app"), "the same from an app that asked");
   expectEqual(r.target && r.target.depositCode, DEPOSIT_CODE, "the account taken");
   expectEqual(r.okNote, "", "no note once taken");
 });
@@ -143,9 +150,9 @@ test("bridge: Review waits for the channel check", async (app) => {
   expectEqual(states.ok, true, "Review once the channel is found");
 });
 
-// A LEZ account sent without a label shows as its id: one long word, which word wrap can't
-// break. Beside Retry (a failed channel check) it used to run on under the button.
-test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
+// A LEZ account's id is one long word, which word wrap can't break. Beside Retry (a failed
+// channel check) it used to run on under the button.
+test("bridge: a LEZ account's id wraps beside Retry", async (app) => {
   await viewReady(app);
   // On screen: the Wallet tab's Bridge section, as a hand-off opens it. A fresh user dir has
   // no node config, so setup covers the tabs: closed as its Exit does.
@@ -169,7 +176,7 @@ test("bridge: an unnamed LEZ account's id wraps beside Retry", async (app) => {
   await app.waitFor(async () => {
     if (await onNamed(app, "bridgeRecheckChannel", "visible && width > 0") !== true) throw new Error("no Retry yet");
   }, { timeout: 10000, interval: 200, description: "Retry beside the account" });
-  const name = JSON.parse(await onNamed(app, "bridgeToName", `JSON.stringify({ width: width,
+  const name = JSON.parse(await onNamed(app, "bridgeToAddress", `JSON.stringify({ width: width,
       natural: implicitWidth, painted: contentWidth, right: mapToItem(null, width, 0).x,
       bottom: mapToItem(null, 0, height).y })`));
   const retry = JSON.parse(await onNamed(app, "bridgeRecheckChannel",
@@ -204,7 +211,6 @@ test("bridge: the progress stays on the page when the form is taller than it", a
   })()`);
   // What the page showed there: a balance in many small notes (the limit line and Combine)
   // and a LEZ account named by its id.
-  const LEZ_ID = "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e";
   await onNamed(app, "bridgeAmount", `(function () {
       root.nodeRunning = true
       root.nodeOffReason = ""
@@ -257,7 +263,6 @@ test("bridge: after a deposit on a short page, Review bridge and the outcome are
       parent.anchors.bottomMargin += parent.height - 460
       return before
   })()`);
-  const LEZ_ID = "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e";
   const DONE = `{ active: false, step: "done", amountLepta: "10000000", to: "${LEZ_ID}", hash: "${"12".repeat(32)}" }`;
   try {
     await onNamed(app, "bridgeAmount", `(function () {
@@ -312,6 +317,142 @@ test("bridge: a submitted deposit says LEZ usually credits it within minutes", a
       return resultNotice.title
   })()`);
   if (!/LEZ usually credits it within minutes; it's final after about 10 hours\./.test(title)) throw new Error(`outcome: ${title}`);
+});
+
+// The review is the last look at where the tokens go. With a name it showed no address, so someone
+// with two accounts couldn't tell which one gets the deposit (#150). This and the next come last:
+// their Confirm really asks the backend, which with no node answers later with an error.
+test("bridge: the form and the review show the account's whole address, with its name", async (app) => {
+  await viewReady(app);
+  const shown = async (label) => {
+    await onNamed(app, "bridgeAmount", `(function () {
+        root.nodeRunning = true
+        root.nodeOffReason = ""
+        root.accountRows = [{ address: "${ACCOUNT}", label: "Test" }]
+        root.accountBalances = ({ "${ACCOUNT}": "5000000000" })
+        root.target = { accountId: "${LEZ_ID}", label: "${label}", depositCode: "${DEPOSIT_CODE}", source: "test_app" }
+        root.targetNote = ""
+        root.channelCheck = "ok"
+        d.pickedFrom = "${ACCOUNT}"
+        amountField.text = "1"
+        return true
+    })()`);
+    // The review's texts for the account, under their caption.
+    const row = JSON.parse(await onNamed(app, "bridgeReviewBody", `(function () {
+        const row = children.filter(c => c.modelData !== undefined).find(c => c.modelData[0] === "To LEZ account")
+        return JSON.stringify(Array.from(row.children).slice(1).filter(t => t.text)
+            .map(t => ({ text: t.text, selectable: t.selectByMouse === true, plain: t.textFormat === 0 })))
+    })()`));
+    return row;
+  };
+  const named = await shown("Savings");
+  const whole = named.find((t) => t.text === LEZ_ID);
+  if (!whole) throw new Error(`no address in the review of a named account: ${JSON.stringify(named)}`);
+  if (!whole.selectable) throw new Error("the review's address can't be selected");
+  if (!named.some((t) => t.text === "Savings (Named by test_app)")) throw new Error(`the review's name: ${JSON.stringify(named)}`);
+  expectEqual(await onNamed(app, "bridgeToName", "text"), "Savings", "the form's name");
+  expectEqual(await onNamed(app, "bridgeToAddress", "text"), LEZ_ID, "the form's address");
+  // The address leads, as in the review: a name can be made to look like one.
+  await app.waitFor(async () => {
+    const o = JSON.parse(await onNamed(app, "bridgeToName", `JSON.stringify({ name: y, size: font.pixelSize })`));
+    const a = JSON.parse(await onNamed(app, "bridgeToAddress", `JSON.stringify({ bottom: y + height, size: font.pixelSize })`));
+    if (o.name < a.bottom - 0.5 || o.size > a.size)
+      throw new Error(`the name at ${o.name} px, size ${o.size}; the address ends at ${a.bottom} px, size ${a.size}`);
+  }, { timeout: 5000, interval: 200, description: "the form's address over its name, and not smaller" });
+  // The name is another app's text: shown as typed (0 is Text.PlainText), or a <br> in it could
+  // add an address line of its own.
+  if (!named.every((t) => t.plain)) throw new Error(`the review renders markup: ${JSON.stringify(named)}`);
+  expectEqual(await onNamed(app, "bridgeToName", "textFormat"), 0, "the form's name as plain text");
+  // What Confirm & bridge calls the account while the bridge runs.
+  const to = await onNamed(app, "bridgeConfirm", `(function () {
+      reviewDialog.open()
+      if (!enabled) return "Confirm is off"
+      let to = null
+      const capture = function (from, amount, code, label) { to = label }
+      root.bridgeRequested.connect(capture)
+      clicked()
+      root.bridgeRequested.disconnect(capture)
+      return to
+  })()`);
+  expectEqual(to, "Savings (FjTMPsBP…XZbj9e)", "the account in the progress");
+
+  const unnamed = await shown("");
+  expectEqual(JSON.stringify(unnamed), JSON.stringify([{ text: LEZ_ID, selectable: true, plain: true }, { text: "Named by test_app", selectable: false, plain: true }]), "the review of an unnamed account");
+  expectEqual(await onNamed(app, "bridgeToAddress", "text"), LEZ_ID, "the form's address, unnamed");
+});
+
+// A review is of one account. Another app's request, taken or refused, used to change the account
+// in an open one, and Confirm then paid an account the person hadn't reviewed.
+test("bridge: another request closes the review, and Confirm pays only the account it showed", async (app) => {
+  await viewReady(app);
+  const OTHER = `{ accountId: "N2k68narJVM21VGmt8V6nM5o9E38ASXxAwvLZzt7XjE", label: "Savings", source: "other_app",
+                   depositCode: "6nfGTyUPQ8oJ9V3tAdaRzYrgcYdmJ6vuPMsXYJtsWugWezr" }`;
+  const review = async () => {
+    await onNamed(app, "bridgeAmount", `(function () {
+        root.nodeRunning = true
+        root.nodeOffReason = ""
+        root.bridgeState = ({})
+        root.accountRows = [{ address: "${ACCOUNT}", label: "Test" }]
+        root.accountBalances = ({ "${ACCOUNT}": "5000000000" })
+        root.target = { accountId: "${LEZ_ID}", label: "Savings", depositCode: "${DEPOSIT_CODE}", source: "test_app" }
+        root.targetNote = ""
+        root.channelCheck = "ok"
+        d.pickedFrom = "${ACCOUNT}"
+        amountField.text = "1"
+        reviewDialog.open()
+        return true
+    })()`);
+    await app.waitFor(async () => {
+      if (await onNamed(app, "bridgeConfirm", "reviewDialog.opened && enabled") !== true) throw new Error("not open yet");
+    }, { timeout: 5000, interval: 50, description: "the review, open" });
+  };
+  const closed = (what) => app.waitFor(async () => {
+    if (await onNamed(app, "bridgeConfirm", "reviewDialog.visible") !== false) throw new Error(`${what}: still open`);
+  }, { timeout: 5000, interval: 50, description: `the review closed, ${what}` });
+  // Clicks Confirm if it can be clicked, `first` before the click and `sending` as it sends.
+  const confirm = async (first, sending) => JSON.parse(await onNamed(app, "bridgeConfirm", `(function () {
+      const sent = []
+      const capture = function (from, amount, code, label) { sent.push({ code: code, label: label }); ${sending} }
+      ${first}
+      root.bridgeRequested.connect(capture)
+      if (reviewDialog.visible && enabled) clicked()
+      root.bridgeRequested.disconnect(capture)
+      return JSON.stringify(sent)
+  })()`));
+
+  try {
+    // A dialog, then a phone's sheet, which takes a moment to slide away.
+    for (const width of [0, 290]) {
+      await onView(app, width ? `root.anchors.fill = undefined; root.width = ${width}; true` : "root.anchors.fill = root.parent; true");
+      for (const [what, target] of [["a new account", OTHER], ["a refused one", "null"]]) {
+        const where = `${what}, ${width ? "sheet" : "dialog"}`;
+        await review();
+        expectEqual(await onNamed(app, "bridgeConfirm", "reviewDialog.sheet"), width > 0, `a sheet, ${where}`);
+        // The new account's channel check passes too, before the click.
+        const sent = await confirm(`root.target = ${target}; root.channelCheck = "ok"`, "");
+        expectEqual(JSON.stringify(sent), "[]", `what a click on Confirm sends after ${where}`);
+        await closed(where);
+      }
+      // A plain Confirm sends what the review showed, once, and the progress names it, also when
+      // the send itself clears the account or sets another.
+      for (const target of ["root.target", "null", OTHER]) {
+        await review();
+        const rows = JSON.parse(await onNamed(app, "bridgeReviewBody",
+          "JSON.stringify(children.filter(c => c.modelData !== undefined).map(c => c.modelData))"));
+        const shown = (caption) => (rows.find((r) => r[0] === caption) ?? [])[1];
+        const sent = await confirm("", `root.target = ${target}; root.bridgeState = { active: true, step: "depositing", amountLepta: "1000000000", to: label }`);
+        expectEqual(sent.length, 1, "sends for one Confirm");
+        expectEqual(sent[0].code, shown("Deposit code"), "the code sent");
+        const id = shown("To LEZ account");
+        expectEqual(sent[0].label, `Savings (${id.slice(0, 8)}…${id.slice(-6)})`, "the account named to the progress");
+        await closed("confirmed");
+        expectEqual(await onNamed(app, "bridgeProgress", "shown && title"), `Bridging ${shown("Amount")} to ${sent[0].label}`, "the progress");
+      }
+    }
+  } finally {
+    await onNamed(app, "bridgeAmount", "(function () { root.bridgeState = ({}); reviewDialog.close(); return true })()");
+    await onView(app, "root.anchors.fill = root.parent; true");
+  }
 });
 
 run();
