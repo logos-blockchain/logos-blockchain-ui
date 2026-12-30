@@ -1,22 +1,22 @@
 #include "LezTarget.h"
 
+#include <QCryptographicHash>
 #include <QJsonObject>
 
 #include <algorithm>
 
 namespace lez {
 
+static const QByteArray kBase58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
 QByteArray decodeBase58(const QString &input, bool *ok)
 {
-    static const QByteArray kAlphabet =
-        "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
     const QByteArray s = input.trimmed().toLatin1();
     QByteArray bytes;  // little-endian while building, reversed at the end
     bytes.append('\0');
 
     for (const char c : s) {
-        const int value = kAlphabet.indexOf(c);
+        const int value = kBase58.indexOf(c);
         if (value < 0) {
             if (ok) *ok = false;
             return {};
@@ -70,8 +70,68 @@ QVariantMap Target::toMap(const QString &source) const
 }
 
 namespace {
+// The longest name shown, in characters.
+constexpr int kMaxLabel = 80;
+
+// Another app's name for an account as one short line, without the control and format characters
+// that could reorder or hide text.
+QString shownLabel(const QString &label)
+{
+    QString s;
+    for (const char32_t c : label.toUcs4()) {
+        const QChar::Category category = QChar::category(c);
+        if (QChar::isSpace(c) || (category != QChar::Other_Control && category != QChar::Other_Format))
+            s += QChar::fromUcs4(c);
+    }
+    s = s.simplified();
+    if (s.size() <= kMaxLabel)
+        return s;
+    s.truncate(kMaxLabel - 1);
+    if (s.back().isHighSurrogate())  // the cut fell inside a character
+        s.chop(1);
+    return s + QChar(0x2026);
+}
+
+QString encodeBase58(const QByteArray &bytes)
+{
+    QList<int> digits;  // the last one first
+    for (const char c : bytes) {
+        int carry = static_cast<unsigned char>(c);
+        for (int &digit : digits) {
+            carry += digit * 256;
+            digit = carry % 58;
+            carry /= 58;
+        }
+        for (; carry > 0; carry /= 58)
+            digits.append(carry % 58);
+    }
+    // Each leading zero byte is a leading '1', the alphabet's zero.
+    for (int i = 0; i < bytes.size() && bytes[i] == '\0'; ++i)
+        digits.append(0);
+
+    QString s;
+    for (auto digit = digits.crbegin(); digit != digits.crend(); ++digit)
+        s.append(QLatin1Char(kBase58[*digit]));
+    return s;
+}
+
+// The account LEZ credits for a deposit's metadata: PublicAccountEvidence::account_id, which is
+// AccountId::for_initial_key for a key and AccountId::for_public_pda for a PDA. It takes nothing
+// but the metadata: an account's id is that of its first key for life, however often its key has
+// changed since. The same in LEZ v0.4.0 and v0.4.1; on a LEZ that works it out otherwise, this has
+// to follow, and until it does an account named with its id is refused.
+QByteArray creditedAccount(const QByteArray &metadata)
+{
+    const auto hash = [](const char *domain, const QByteArray &data) {
+        return QCryptographicHash::hash(QByteArray(domain).leftJustified(32, '\0') + data, QCryptographicHash::Sha256);
+    };
+    if (metadata.size() == 35)
+        return hash("/LEE/v0.3/AccountId/Public/", hash("/LEE/v0.3/AccountId/Public/Schn/", metadata.mid(3)));
+    return hash("/LEE/v0.2/AccountId/PDA/", metadata.mid(2));
+}
+
 // A field as text: a string as it is, nothing (absent, null, false, 0, "") as "", anything else
-// as a value no channel or code matches.
+// as a value no channel, code or account matches.
 QString text(const QJsonValue &v)
 {
     if (v.isString())
@@ -100,9 +160,18 @@ Target checkTarget(const QJsonValue &data, const QString &channel)
         t.refusal = QStringLiteral("bad_deposit_code");
         return t;
     }
-    t.accountId = o.value(QStringLiteral("account_id")).toString();
-    t.accountIdHex = o.value(QStringLiteral("account_id_hex")).toString().toLower();
-    t.label = o.value(QStringLiteral("label")).toString();
+    const QByteArray account = creditedAccount(decodeBase58(code, nullptr));
+    const QString id = encodeBase58(account);
+    const QString idHex = QString::fromLatin1(account.toHex());
+    const QString namedId = text(o.value(QStringLiteral("account_id"))).trimmed();
+    const QString namedIdHex = text(o.value(QStringLiteral("account_id_hex"))).trimmed().toLower();
+    if ((!namedId.isEmpty() && namedId != id) || (!namedIdHex.isEmpty() && namedIdHex != idHex)) {
+        t.refusal = QStringLiteral("account_mismatch");
+        return t;
+    }
+    t.accountId = id;
+    t.accountIdHex = idHex;
+    t.label = shownLabel(o.value(QStringLiteral("label")).toString());
     t.depositCode = code;
     return t;
 }

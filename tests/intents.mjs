@@ -21,9 +21,9 @@ const OTHER_CHANNEL = "01".repeat(32);
 const DEPOSIT_CODE = "6nfWqVZUo1ur9fime3E12qnG6bkkhYGrodCKfwSmJYcNUv7";
 // What the LEZ app answers lez.choose_deposit_account with, and sends as blockchain.bridge.
 const TARGET = {
-  account_id: "8xQzLEZaccount",
-  account_id_hex: "ab".repeat(32),
-  key_commitment_hex: "11".repeat(32),
+  account_id: "FjTMPsBPsV5J82mDf3XJQizFAcvb7mJz6qdfRGXZbj9e",
+  account_id_hex: "dae3ce8c37103c1cf1a4a8d45f96e99728b1c30860d4d3e7ff96467c89a14dad",
+  key_commitment_hex: "dc8ddc9f560597cb388d14d73303c06f7f0fb2e315a55b0d91107f201906c0ec",
   deposit_code: DEPOSIT_CODE,
   channel_id: CHANNEL,
 };
@@ -156,6 +156,19 @@ test("intents: blockchain.bridge naming another channel is a bad request, and th
   await app.waitFor(async () => {
     const s = await bridgeState(app);
     if (s.target !== null || !s.note.startsWith(`${PROBE} asked to deposit into a channel this version doesn't know`))
+      throw new Error(JSON.stringify(s));
+  }, { timeout: 10000, interval: 250, description: "the refusal on the Bridge page" });
+});
+
+// Another account's address beside this code: the page would show one account and pay another (#150).
+test("intents: blockchain.bridge naming an account its code doesn't pay is a bad request, and the page says so", async (app) => {
+  await ask(app, "blockchain.bridge", { deposit_code: DEPOSIT_CODE, label: "Savings",
+    account_id: "9QVpzdnTsGgae4U6Jjqye6wi3AD59sfDcMNbMv2zf9aH" });
+  const outcome = await answer(app, "blockchain.bridge");
+  if (outcome !== "error: bad_request") throw new Error(`the probe got ${outcome}`);
+  await app.waitFor(async () => {
+    const s = await bridgeState(app);
+    if (s.target !== null || !s.note.startsWith(`${PROBE} named one LEZ account, but the tokens would go to a different one.`))
       throw new Error(JSON.stringify(s));
   }, { timeout: 10000, interval: 250, description: "the refusal on the Bridge page" });
 });

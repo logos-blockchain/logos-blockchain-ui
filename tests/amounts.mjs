@@ -232,7 +232,11 @@ test("amounts: Bridge keeps what's typed, refuses what isn't an amount, reviews 
   if (w.written === "1234.5 TestToken") throw new Error("this locale writes amounts as the backend gets them: nothing to tell apart");
   expectEqual(w.reviewed, w.written, "the review's amount");
 
-  // What Confirm & bridge sends.
+  // What Confirm & bridge sends, from the open review.
+  await onNamed(app, "bridgeConfirm", "reviewDialog.open()");
+  await app.waitFor(async () => {
+    if (await onNamed(app, "bridgeConfirm", "reviewDialog.opened") !== true) throw new Error("not open yet");
+  }, { timeout: 5000, interval: 100, description: "the review, open" });
   const sent = await onNamed(app, "bridgeConfirm", `(function () {
       if (!enabled) return "Confirm is off"
       let amount = null
