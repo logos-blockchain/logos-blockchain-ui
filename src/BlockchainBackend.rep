@@ -221,8 +221,9 @@ class BlockchainBackend
     // into this build's LEZ channel (lezChannelId; never one another app names). The
     // amount-based deposit is never included (logos-blockchain#4337), hence whole notes.
     // bridgeToLez answers at once whether it started; bridgeState reports the run:
-    // {active, step: finding|splitting|waiting|depositing|done|failed, amountLepta, to,
-    //  splitHash, hash, error}.
+    // {active, step: finding|splitting|waiting|depositing|done|failed|unanswered, amountLepta,
+    //  to, depositCode, splitHash, hash, error}. failed: the node refused, or was never asked to
+    // deposit. unanswered: no answer came, so it may have deposited.
     PROP(QVariantMap bridgeState READONLY)
     SLOT(QVariantMap bridgeToLez(QString fromKeyHex, QString amount, QString depositCodeBase58, QString toLabel))
 

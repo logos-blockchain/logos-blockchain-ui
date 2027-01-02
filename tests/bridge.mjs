@@ -116,6 +116,191 @@ test("bridge: ask outcomes show after the view is connected again", async (app) 
   expectEqual(r.firstShown, 3, "the ask counted as shown");
 });
 
+// The form as a running, caught-up node gives it, ready to review into an account another app
+// handed over. Through BlockchainView's own accept(), so these come before the cases below that
+// set the form's target themselves.
+const HASH = "12".repeat(32);
+const LEZ_A = `{ accountId: "acct-a", label: "", depositCode: "${DEPOSIT_CODE}", source: "test_app" }`;
+// The same with another key commitment.
+const LEZ_B = `{ accountId: "acct-b", label: "", depositCode: "6nfGTyUPQ8oJ9V3tAdaRzYrgcYdmJ6vuPMsXYJtsWugWezr", source: "test_app" }`;
+const RUNNING = `{ active: true, step: "depositing", amountLepta: "1000000000", to: "acct-a", depositCode: "${DEPOSIT_CODE}" }`;
+const DONE = `{ active: false, step: "done", amountLepta: "1000000000", to: "acct-a", depositCode: "${DEPOSIT_CODE}", hash: "${HASH}" }`;
+const FAILED = `{ active: false, step: "failed", amountLepta: "1000000000", to: "acct-a", depositCode: "${DEPOSIT_CODE}", error: "No luck" }`;
+const UNANSWERED = `{ active: false, step: "unanswered", amountLepta: "1000000000", to: "acct-a", depositCode: "${DEPOSIT_CODE}" }`;
+const MAYBE = "The deposit may still have gone through. Before you try again, see if it reaches acct-a. That can take a few minutes.";
+// What the outcome says first under another account, or none (the space in an amount doesn't break).
+const OF_A = "1\u00a0TestToken to acct-a\n";
+const handOver = (app, account) => onView(app, `(function () { bridge.accept(${account}); return true })()`);
+const setBridge = (app, state) => onNamed(app, "bridgeAmount", `(function () { root.bridgeState = ${state}; return true })()`);
+const typeAmount = (app, text) => onNamed(app, "bridgeAmount", `(function () { amountField.text = "${text}"; return true })()`);
+const bridgeForm = async (app) => JSON.parse(await onNamed(app, "bridgeAmount", `(function () {
+    root.channelCheck = "ok"
+    return JSON.stringify({ amount: amountField.text, review: d.canReview, outcome: resultNotice.shown,
+        title: resultNotice.title, message: resultNotice.message, to: root.target ? root.target.accountId : "" })
+})()`));
+async function readyForm(app) {
+  await viewReady(app);
+  await onNamed(app, "bridgeAmount", `(function () {
+      root.nodeRunning = true
+      root.nodeOffReason = ""
+      root.accountRows = [{ address: "${ACCOUNT}", label: "Test" }]
+      root.accountBalances = ({ "${ACCOUNT}": "5000000000" })
+      d.pickedFrom = "${ACCOUNT}"
+      return true
+  })()`);
+  await handOver(app, LEZ_A);
+  // Nothing of the case before is left.
+  await setBridge(app, "({})");
+  await typeAmount(app, "1");
+  const f = await bridgeForm(app);
+  expectEqual(JSON.stringify([f.amount, f.review, f.outcome, f.to]), '["1",true,false,"acct-a"]', "the ready form");
+}
+
+// The form kept the amount after a deposit, with Review bridge on: a second click could send a
+// second deposit, which can't be undone.
+test("bridge: a submitted deposit empties the amount and keeps its outcome", async (app) => {
+  await readyForm(app);
+  await setBridge(app, RUNNING);
+  expectEqual((await bridgeForm(app)).amount, "1", "the amount while the bridge runs");
+  await setBridge(app, DONE);
+  const f = await bridgeForm(app);
+  expectEqual(f.amount, "", "the amount after the deposit");
+  expectEqual(f.review, false, "Review after the deposit");
+  expectEqual(f.outcome && /^Deposit submitted/.test(f.title), true, "the outcome shown");
+  expectEqual(f.message, "12121212…121212", "the outcome's hash");
+  // The next deposit to the same account is typed anew.
+  await typeAmount(app, "1");
+  expectEqual((await bridgeForm(app)).review, true, "Review with an amount typed again");
+});
+
+test("bridge: another amount typed while a bridge runs stays when it's done", async (app) => {
+  await readyForm(app);
+  await setBridge(app, RUNNING);
+  await typeAmount(app, "2");
+  await setBridge(app, DONE);
+  expectEqual((await bridgeForm(app)).amount, "2", "the amount for the next deposit");
+});
+
+test("bridge: a failed bridge keeps the amount, to try again; one without an answer doesn't", async (app) => {
+  await readyForm(app);
+  await setBridge(app, RUNNING);
+  await setBridge(app, FAILED);
+  let f = await bridgeForm(app);
+  expectEqual(JSON.stringify([f.amount, f.review]), '["1",true]', "the amount and Review after a failure");
+  expectEqual(JSON.stringify([f.outcome, f.title, f.message]), '[true,"Bridge failed","No luck"]', "the failure shown");
+  // The node didn't answer the deposit itself, which may have gone out.
+  await setBridge(app, RUNNING);
+  await setBridge(app, UNANSWERED);
+  f = await bridgeForm(app);
+  expectEqual(JSON.stringify([f.amount, f.review]), '["",false]', "the amount and Review without an answer");
+  expectEqual(JSON.stringify([f.outcome, f.title, f.message]), JSON.stringify([true, "No answer from the node", MAYBE]), "what it says without an answer");
+});
+
+// The LEZ App handing over another account opened the form with the last one's amount and its
+// "Deposit submitted". The outcome stays, or a deposit that ended while nobody looked would leave
+// no trace and be sent again; it says whose it is.
+test("bridge: another account starts without the last one's amount, and the outcome names its own", async (app) => {
+  for (const [state, text] of [[DONE, "12121212…121212"], [FAILED, "No luck"], [UNANSWERED, MAYBE]]) {
+    await readyForm(app);
+    await setBridge(app, RUNNING);
+    // It ends with another section open.
+    await onView(app, "walletView.currentIndex = 0; true");
+    await setBridge(app, state);
+    await typeAmount(app, "1");
+    await handOver(app, LEZ_B);
+    await onView(app, "walletView.showBridge(); true");
+    let f = await bridgeForm(app);
+    expectEqual(JSON.stringify([f.to, f.amount, f.review]), '["acct-b","",false]', "the form for another account");
+    expectEqual(JSON.stringify([f.outcome, f.message]), JSON.stringify([true, OF_A + text]), "the last outcome under another account");
+    await handOver(app, LEZ_A);
+    f = await bridgeForm(app);
+    expectEqual(JSON.stringify([f.outcome, f.message]), JSON.stringify([true, text]), "the outcome back on its own account");
+  }
+});
+
+test("bridge: an amount typed for another account while a bridge runs stays, even the same one", async (app) => {
+  for (const state of [DONE, UNANSWERED]) {
+    await readyForm(app);
+    await setBridge(app, RUNNING);
+    await handOver(app, LEZ_B);
+    await typeAmount(app, "1");
+    await setBridge(app, state);
+    const f = await bridgeForm(app);
+    expectEqual(f.amount, "1", "the amount typed for the other account");
+    expectEqual(f.outcome && f.message.startsWith(OF_A), true, "the outcome, named");
+  }
+});
+
+test("bridge: the same account handed over again keeps the amount", async (app) => {
+  await readyForm(app);
+  await handOver(app, LEZ_A);
+  expectEqual((await bridgeForm(app)).amount, "1", "the amount being typed");
+  // Also with a refused request in between, which leaves no account; another one still empties it.
+  const refuse = () => onView(app, `(function () { bridge.refuse("refused"); return true })()`);
+  await refuse();
+  await handOver(app, LEZ_A);
+  expectEqual((await bridgeForm(app)).amount, "1", "the amount after a refused request");
+  await refuse();
+  await handOver(app, LEZ_B);
+  expectEqual((await bridgeForm(app)).amount, "", "the amount for another account after a refused request");
+});
+
+// A refused request leaves no account in the form, but the amount is still the one being sent.
+test("bridge: a deposit that ends after a refused request still empties its amount", async (app) => {
+  for (const state of [DONE, UNANSWERED]) {
+    await readyForm(app);
+    await setBridge(app, RUNNING);
+    await onView(app, `(function () { bridge.refuse("refused"); return true })()`);
+    await setBridge(app, state);
+    await handOver(app, LEZ_A);
+    const f = await bridgeForm(app);
+    expectEqual(JSON.stringify([f.to, f.amount, f.review]), '["acct-a","",false]', "the form with its account back");
+  }
+});
+
+// The app opened again: a new form, while the backend still holds the last bridge.
+test("bridge: a form opened after a deposit shows its outcome, named until its account is chosen", async (app) => {
+  await viewReady(app);
+  const opened = async (state) => JSON.parse(await onView(app, `(function () {
+      const component = Qt.createComponent(Qt.resolvedUrl("views/BridgeView.qml"))
+      if (component.status !== Component.Ready) throw new Error(component.errorString())
+      const form = component.createObject(null, { accountRows: [], bridgeState: ${state} })
+      function find(item, name) {
+          if (item.objectName === name) return item
+          for (const child of item.children) { const hit = find(child, name); if (hit) return hit }
+          return null
+      }
+      const amount = find(form, "bridgeAmount"), outcome = find(form, "bridgeResult")
+      const said = () => outcome.shown ? outcome.message : "nothing"
+      amount.text = "1"
+      const out = [said()]
+      form.target = ${LEZ_A}
+      out.push(said(), amount.text)
+      form.target = ${LEZ_B}
+      out.push(said())
+      form.destroy()
+      return JSON.stringify(out)
+  })()`));
+  const hash = "12121212…121212";
+  // With no account, on its own (an amount typed before the first account stays), on another.
+  expectEqual(JSON.stringify(await opened(DONE)), JSON.stringify([OF_A + hash, hash, "1", OF_A + hash]), "the outcome in a new form");
+  // A state that doesn't say which account it was for: always named.
+  const unknown = DONE.replace(`depositCode: "${DEPOSIT_CODE}", `, "");
+  expectEqual(JSON.stringify(await opened(unknown)), JSON.stringify([OF_A + hash, OF_A + hash, "1", OF_A + hash]), "an outcome without its deposit code");
+});
+
+// The real backend, with no node: it can't read the account's notes, so nothing is deposited.
+test("bridge: the backend says which deposit code a bridge was for, and that it failed before the deposit", async (app) => {
+  await viewReady(app);
+  await onView(app, `root.backend.bridgeToLez("${ACCOUNT}", "1", "${DEPOSIT_CODE}", "acct-a"); true`);
+  let s = null;
+  await app.waitFor(async () => {
+    s = JSON.parse(await onView(app, "JSON.stringify(root.backend.bridgeState)"));
+    if (!s.step || s.active) throw new Error(`still ${JSON.stringify(s)}`);
+  }, { timeout: 60000, interval: 300, description: "the bridge to end" });
+  expectEqual(JSON.stringify([s.step, s.depositCode, s.amountLepta, s.to]), JSON.stringify(["failed", DEPOSIT_CODE, "1000000000", "acct-a"]), "the ended bridge");
+});
+
 // The form fed what a running, caught-up node gives it, so only the channel check differs.
 test("bridge: Review waits for the channel check", async (app) => {
   await viewReady(app);
