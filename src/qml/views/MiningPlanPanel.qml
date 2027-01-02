@@ -67,11 +67,6 @@ ColumnLayout {
         if (root.ready && !goalBalanceField.textInput.activeFocus)
             goalBalanceField.text = Units.formatInput(root.c.goalBalanceLepta)
     }
-    function applyShare(value) {
-        const share = Math.round(value * 100) / 100
-        if (root.ready && share !== root.c.sharePercent)
-            root.c.setSharePercent(share)
-    }
 
     // The pick in the dropdown, until it is saved; empty = the node's account.
     property string pickedPayee: ""
@@ -248,49 +243,9 @@ ColumnLayout {
                 LogosComboBox {
                     objectName: "miningGoalMode"
                     Layout.fillWidth: true
-                    model: [qsTr("Never: mine until I stop it"), qsTr("A share of the network's stake"), qsTr("A balance")]
+                    model: [qsTr("Never: mine until I stop it"), qsTr("A balance")]
                     currentIndex: root.ready ? root.c.goalMode : 0
                     onActivated: function(index) { if (root.ready) root.c.setGoalMode(index) }
-                }
-
-                // The slider and its amount side by side, or the amount under the
-                // slider where they don't both fit.
-                GridLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Theme.spacing.small
-                    visible: root.ready && root.c.goalMode === 1
-                    columns: width < 420 ? 1 : 2
-                    columnSpacing: Theme.spacing.medium
-                    rowSpacing: Theme.spacing.tiny
-                    LogosSlider {
-                        id: shareSlider
-                        objectName: "miningGoalShare"
-                        Layout.fillWidth: true
-                        from: 0.01
-                        to: 2
-                        stepSize: 0.01
-                        trackColor: Theme.palette.backgroundInset
-                        value: root.ready ? root.c.sharePercent : 0.5
-                        Accessible.name: qsTr("Share of the network's stake to stop at")
-                        // Applied when let go, not while dragging: each value on the way
-                        // could start or stop mining. Arrow keys press it too.
-                        onPressedChanged: if (!pressed) root.applyShare(value)
-                    }
-                    LogosText {
-                        objectName: "miningGoalShareAmount"
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        textFormat: Text.StyledText
-                        // While dragging, the share under the thumb; else the plan's.
-                        readonly property real share: shareSlider.pressed ? Math.round(shareSlider.value * 100) / 100
-                                                                          : root.ready ? root.c.sharePercent : 0
-                        text: root.ready
-                              ? qsTr("<b>%1 %</b> = <font color=\"%2\">%3</font>")
-                                    .arg(share.toFixed(2))
-                                    .arg(Theme.palette.primary)
-                                    .arg(Units.format(String(Math.round(root.c.networkStakeLepta * share / 100))))
-                              : ""
-                    }
                 }
 
                 LogosTextField {
@@ -298,7 +253,7 @@ ColumnLayout {
                     objectName: "miningGoalBalance"
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing.small
-                    visible: root.ready && root.c.goalMode === 2
+                    visible: root.ready && root.c.goalMode === 1
                     placeholderText: qsTr("Stake to reach (%1)").arg(Units.SYMBOL)
                     // Not bound: a binding would rewrite the field mid-typing. It shows the
                     // plan's goal whenever it isn't being edited.
@@ -348,15 +303,6 @@ ColumnLayout {
                     color: Theme.palette.textTertiary
                     font.pixelSize: Theme.typography.secondaryText
                     text: qsTr("Your stake counts what has aged: new earnings join it about two epochs after they are paid, so mining usually runs a little past the goal.")
-                }
-
-                LogosText {
-                    Layout.fillWidth: true
-                    visible: root.ready && root.c.goalMode === 1 && root.c.networkStakeEstimated
-                    wrapMode: Text.WordWrap
-                    color: Theme.palette.textTertiary
-                    font.pixelSize: Theme.typography.secondaryText
-                    text: qsTr("Uses the genesis stake (about 25,200 %1) until the node reports the live total, which grows as everyone mines.").arg(Units.SYMBOL)
                 }
             }
 

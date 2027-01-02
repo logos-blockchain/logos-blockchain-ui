@@ -40,7 +40,6 @@
 #include <QVariant>
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 #include <functional>
 #include <limits>
@@ -158,10 +157,6 @@ static std::unique_ptr<QSettings> appSettings()
 // Mining plan (#116).
 namespace {
 
-// The network's total stake, until the node reports the live figure
-// (logos-blockchain#4328): testnet's genesis stake, about 25,200 tokens. Kept in
-// step with networkStakeLepta in qml/views/powDefaults.js.
-constexpr quint64 kNetworkStakeLepta = 25200ULL * 1000000000ULL;
 // Spacing between the plan's own requests: the node's status lags them.
 constexpr qint64 kPlanRequestGapMs = 20000;
 constexpr qint64 kPlanArmGapMs = 30000;
@@ -3046,15 +3041,13 @@ void BlockchainBackend::loadMiningPlan()
     p.wanted = s->value(planKey("wanted"), p.wanted).toBool();
     p.wantedKnown = s->value(planKey("wantedKnown"), p.wantedKnown).toBool();
     p.goalMode = s->value(planKey("goalMode"), p.goalMode).toInt();
-    p.sharePercent = s->value(planKey("sharePercent"), p.sharePercent).toDouble();
     p.goalBalanceLepta = s->value(planKey("goalBalanceLepta"), p.goalBalanceLepta).toString();
     p.scheduleMode = s->value(planKey("scheduleMode"), p.scheduleMode).toInt();
     p.fromHour = s->value(planKey("fromHour"), p.fromHour).toInt();
     p.toHour = s->value(planKey("toHour"), p.toHour).toInt();
     // A file edited by hand or by an older build falls back field by field.
     const MiningPlan d;
-    if (p.goalMode < 0 || p.goalMode > 2) p.goalMode = d.goalMode;
-    if (!(p.sharePercent > 0.0 && p.sharePercent <= 100.0)) p.sharePercent = d.sharePercent;
+    if (p.goalMode < 0 || p.goalMode > 1) p.goalMode = d.goalMode;
     bool ok = false;
     p.goalBalanceLepta.toULongLong(&ok);
     if (!ok) p.goalBalanceLepta = d.goalBalanceLepta;
@@ -3070,7 +3063,6 @@ void BlockchainBackend::saveMiningPlan() const
     s->setValue(planKey("wanted"), m_plan.wanted);
     s->setValue(planKey("wantedKnown"), m_plan.wantedKnown);
     s->setValue(planKey("goalMode"), m_plan.goalMode);
-    s->setValue(planKey("sharePercent"), m_plan.sharePercent);
     s->setValue(planKey("goalBalanceLepta"), m_plan.goalBalanceLepta);
     s->setValue(planKey("scheduleMode"), m_plan.scheduleMode);
     s->setValue(planKey("fromHour"), m_plan.fromHour);
@@ -3091,16 +3083,9 @@ QVariantMap BlockchainBackend::changeMiningPlan(QVariantMap changes)
             next.wanted = v.toBool();
             next.wantedKnown = true;
         } else if (key == QLatin1String("goalMode")) {
-            if (!wholeNumber(v, &n) || n < 0 || n > 2)
-                return result::toVariantMap(result::err(QStringLiteral("goalMode must be 0, 1 or 2.")));
+            if (!wholeNumber(v, &n) || n < 0 || n > 1)
+                return result::toVariantMap(result::err(QStringLiteral("goalMode must be 0 or 1.")));
             next.goalMode = n;
-        } else if (key == QLatin1String("sharePercent")) {
-            bool ok = false;
-            const double share = v.toDouble(&ok);
-            if (v.typeId() == QMetaType::QString || v.typeId() == QMetaType::Bool || !ok
-                || !(share > 0.0 && share <= 100.0))
-                return result::toVariantMap(result::err(QStringLiteral("sharePercent must be above 0 and at most 100.")));
-            next.sharePercent = share;
         } else if (key == QLatin1String("goalBalanceLepta")) {
             const QString lepta = v.typeId() == QMetaType::QString ? v.toString() : QString();
             static const QRegularExpression digits(QStringLiteral("^[0-9]{1,20}$"));
@@ -3136,15 +3121,8 @@ QString BlockchainBackend::miningPlanPhase(QString* goalLepta) const
 {
     quint64 goal = 0;
     bool hasGoal = false;
-    if (m_plan.goalMode == 1) {
-        goal = static_cast<quint64>(
-            std::llround(static_cast<double>(kNetworkStakeLepta) * m_plan.sharePercent / 100.0));
-        hasGoal = true;
-    } else if (m_plan.goalMode == 2) {
-        bool ok = false;
-        goal = m_plan.goalBalanceLepta.toULongLong(&ok);
-        hasGoal = ok;
-    }
+    if (m_plan.goalMode == 1)
+        goal = m_plan.goalBalanceLepta.toULongLong(&hasGoal);
     if (goalLepta)
         *goalLepta = hasGoal ? QString::number(goal) : QString();
 
@@ -3162,7 +3140,7 @@ QString BlockchainBackend::miningPlanPhase(QString* goalLepta) const
         keepsPaying = keepsPaying || t.toMap().value(QStringLiteral("noCap")).toBool();
     if (!keepsPaying && (m_powEveryTargetReached || autoClaimSelfDisarmed()))
         return QStringLiteral("capReached");
-    if (m_plan.goalMode == 2 && !hasGoal)
+    if (m_plan.goalMode == 1 && !hasGoal)
         return QStringLiteral("goalUnknown");
     if (hasGoal) {
         bool ok = false;
@@ -3194,12 +3172,10 @@ void BlockchainBackend::evaluateMiningPlan()
     QVariantMap plan;
     plan[QStringLiteral("wanted")] = m_plan.wanted;
     plan[QStringLiteral("goalMode")] = m_plan.goalMode;
-    plan[QStringLiteral("sharePercent")] = m_plan.sharePercent;
     plan[QStringLiteral("goalBalanceLepta")] = m_plan.goalBalanceLepta;
     plan[QStringLiteral("scheduleMode")] = m_plan.scheduleMode;
     plan[QStringLiteral("fromHour")] = m_plan.fromHour;
     plan[QStringLiteral("toHour")] = m_plan.toHour;
-    plan[QStringLiteral("networkStakeLepta")] = QString::number(kNetworkStakeLepta);
     plan[QStringLiteral("goalLepta")] = goalLepta;
     plan[QStringLiteral("phase")] = phase;
     if (plan != miningPlan())

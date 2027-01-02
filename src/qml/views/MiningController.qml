@@ -20,8 +20,8 @@ Item {
 
     // --- In ---
     // BlockchainBackend.miningPlan:
-    // { wanted, goalMode, sharePercent, goalBalanceLepta, scheduleMode, fromHour,
-    //   toHour, networkStakeLepta, goalLepta, phase }
+    // { wanted, goalMode, goalBalanceLepta, scheduleMode, fromHour, toHour,
+    //   goalLepta, phase }
     property var plan: ({})
     property bool miningActive: false
     property bool powStatusKnown: false
@@ -38,8 +38,7 @@ Item {
 
     // --- The user's choices, as the backend keeps them ---
     readonly property bool wanted: root.plan.wanted === true
-    readonly property int goalMode: root.plan.goalMode || 0          // 0 never, 1 share of the stake, 2 balance
-    readonly property double sharePercent: root.plan.sharePercent || 0
+    readonly property int goalMode: root.plan.goalMode || 0          // 0 never, 1 balance
     readonly property string goalBalanceLepta: root.plan.goalBalanceLepta || ""
     readonly property int scheduleMode: root.plan.scheduleMode || 0  // 0 any time, 1 between the hours
     readonly property int fromHour: root.plan.fromHour || 0
@@ -50,7 +49,6 @@ Item {
 
     function setWanted(on) { root.planChangeRequested({ wanted: on }) }
     function setGoalMode(mode) { root.planChangeRequested({ goalMode: mode }) }
-    function setSharePercent(p) { root.planChangeRequested({ sharePercent: p }) }
     function setGoalBalance(lepta) { root.planChangeRequested({ goalBalanceLepta: lepta }) }
     function setScheduleMode(mode) { root.planChangeRequested({ scheduleMode: mode }) }
     function setHours(from, to) { root.planChangeRequested({ fromHour: from, toHour: to }) }
@@ -85,10 +83,6 @@ Item {
     }
 
     // --- The goal ---
-    // Testnet genesis stake until the node reports the live total
-    // (logos-blockchain#4328); the backend holds the figure.
-    readonly property double networkStakeLepta: Number(root.plan.networkStakeLepta || 0)
-    readonly property bool networkStakeEstimated: true
     readonly property double youLepta: Number(root.stakeLepta || 0)
     readonly property double goalLepta: String(root.plan.goalLepta || "").length > 0 ? Number(root.plan.goalLepta) : -1
     readonly property bool goalReached: root.phase === "goalReached"

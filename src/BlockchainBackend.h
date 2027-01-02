@@ -528,7 +528,6 @@ private:
         // nobody's mining is switched off by an update.
         bool wantedKnown = false;
         int goalMode = 0;
-        double sharePercent = 0.5;
         QString goalBalanceLepta = QStringLiteral("10000000000");
         int scheduleMode = 0;
         int fromHour = 22;

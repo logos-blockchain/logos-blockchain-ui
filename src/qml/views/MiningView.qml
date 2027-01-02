@@ -11,7 +11,6 @@ import Logos.Layouts
 import "../controls"
 import "../Units.js" as Units
 import "infoContent.js" as InfoContent
-import "powDefaults.js" as PowDefaults
 
 // Proof-of-Work mining and claiming.
 //
@@ -163,9 +162,6 @@ ColumnLayout {
             const parts = [qsTr("%n note(s)", "", root.stakeNoteCount)]
             if (root.stakeAddresses.length > 1)
                 parts.push(qsTr("%n key(s)", "", root.stakeAddresses.length))
-            const share = PowDefaults.stakeSharePercent(root.controller.stakeLepta)
-            if (share.length > 0)
-                parts.push(qsTr("%1 % of the network").arg(share))
             return parts.join(" · ")
         }
 

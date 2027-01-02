@@ -47,18 +47,15 @@ function expectEqual(actual, expected, what) {
 test("mining plan: the backend keeps it and says what it decides", async (app) => {
   await planReady(app);
   const p = await plan(app);
-  for (const k of ["wanted", "goalMode", "sharePercent", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour", "networkStakeLepta", "goalLepta", "phase"])
+  for (const k of ["wanted", "goalMode", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour", "goalLepta", "phase"])
     if (!(k in p)) throw new Error(`miningPlan has no ${k}`);
-  expectEqual(p.networkStakeLepta, "25200000000000", "the network stake it plans against");
 });
 
 test("mining plan: a change out of range is refused and changes nothing", async (app) => {
   await planReady(app);
   const before = await plan(app);
   const refused = [
-    [{ goalMode: 7 }, /goalMode must be/],
-    [{ sharePercent: 0 }, /sharePercent must be/],
-    [{ sharePercent: 101 }, /sharePercent must be/],
+    [{ goalMode: 2 }, /goalMode must be/],
     [{ goalBalanceLepta: "12abc" }, /goalBalanceLepta must be/],
     [{ goalBalanceLepta: "0" }, /goalBalanceLepta must be/],
     [{ scheduleMode: 2 }, /scheduleMode must be/],
@@ -68,22 +65,20 @@ test("mining plan: a change out of range is refused and changes nothing", async 
     [{ goalMode: "1" }, /goalMode must be/],
     [{ startNow: true }, /Unknown mining plan setting/],
     // All or none: the valid half of a refused call is not applied either.
-    [{ goalMode: (before.goalMode + 1) % 3, fromHour: 99 }, /fromHour must be/],
+    [{ goalMode: 1 - before.goalMode, fromHour: 99 }, /fromHour must be/],
   ];
   for (const [changes, why] of refused) {
     const error = await change(app, changes);
     if (!why.test(error)) throw new Error(`${JSON.stringify(changes)}: expected a refusal matching ${why}, got ${JSON.stringify(error)}`);
     const after = await plan(app);
-    for (const k of ["wanted", "goalMode", "sharePercent", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour"])
+    for (const k of ["wanted", "goalMode", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour"])
       expectEqual(after[k], before[k], `${k} after ${JSON.stringify(changes)}`);
   }
 });
 
 test("mining plan: a valid change applies and sets the goal", async (app) => {
   await planReady(app);
-  expectEqual(await change(app, { goalMode: 1, sharePercent: 2 }), "", "the refusal");
-  expectEqual((await plan(app)).goalLepta, "504000000000", "2% of the network stake");
-  expectEqual(await change(app, { goalMode: 2, goalBalanceLepta: "7000000000" }), "", "the refusal");
+  expectEqual(await change(app, { goalMode: 1, goalBalanceLepta: "7000000000" }), "", "the refusal");
   expectEqual((await plan(app)).goalLepta, "7000000000", "the balance goal");
   expectEqual(await change(app, { goalMode: 0, scheduleMode: 1, fromHour: 22, toHour: 7 }), "", "the refusal");
   expectEqual((await plan(app)).goalLepta, "", "no goal");

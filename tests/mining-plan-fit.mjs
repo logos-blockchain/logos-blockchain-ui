@@ -1,9 +1,8 @@
-// The Mining tab's plan fits the window with a filled plan: a share of the stake or a balance
-// to stop at, a payout account with a long name, and hours set. At the width a 390 px window
-// leaves the app beside Basecamp's sidebar, and at a tablet's and a desktop's, nothing reaches
-// past the page's right edge or the bordered box it sits in, and no text runs past its own box.
-// No node is started: the plan is fed what a running node's backend reports.
-// Run with `nix run .#ui-tests`.
+// The Mining tab's plan fits the window with a filled plan: a balance to stop at, a payout
+// account with a long name, and hours set. At the width a 390 px window leaves the app beside
+// Basecamp's sidebar, and at a tablet's and a desktop's, nothing reaches past the page's right
+// edge or the bordered box it sits in, and no text runs past its own box. No node is started:
+// the plan is fed what a running node's backend reports. Run with `nix run .#ui-tests`.
 import { resolve } from "node:path";
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
@@ -65,8 +64,8 @@ const feed = (plan) => `(function () {
   return true
 })()`;
 
-const PLAN = { wanted: true, goalMode: 1, sharePercent: 0.7, goalBalanceLepta: "123456789123456789", scheduleMode: 1,
-               fromHour: 23, toHour: 7, networkStakeLepta: "25200000000000", goalLepta: "176400000000", phase: "outsideHours" };
+const PLAN = { wanted: true, goalMode: 1, goalBalanceLepta: "123456789123456789", scheduleMode: 1,
+               fromHour: 23, toHour: 7, goalLepta: "123456789123456789", phase: "outsideHours" };
 
 async function nothingPastTheEdge(app, what) {
   let past = [];
@@ -86,26 +85,11 @@ test("plan fits: the Mining tab is up, with a plan", async (app) => {
     return true
   })()`);
   await view(app, feed(PLAN));
-  if (await evalOn(app, "miningGoalShare", "visible") !== true) throw new Error("the share slider isn't shown");
+  if (await evalOn(app, "miningGoalBalance", "visible") !== true) throw new Error("the goal field isn't shown");
   if (await evalOn(app, "miningScheduleFrom", "visible") !== true) throw new Error("the hours aren't shown");
 });
 
-test("plan fits: a share of the stake, a long account and hours, at each width", async (app) => {
-  const failed = [];
-  try {
-    for (const width of WIDTHS) {
-      await view(app, `root.anchors.fill = undefined; root.width = ${width}; true`);
-      try { await nothingPastTheEdge(app, `at ${width} px`); } catch (e) { failed.push(e.message); }
-    }
-  } finally {
-    await view(app, "root.anchors.fill = root.parent; true");
-  }
-  if (failed.length) throw new Error(failed.join("\n    "));
-});
-
-test("plan fits: a balance with every digit, at each width", async (app) => {
-  await view(app, feed({ ...PLAN, goalMode: 2, goalLepta: PLAN.goalBalanceLepta }));
-  if (await evalOn(app, "miningGoalBalance", "visible") !== true) throw new Error("the goal field isn't shown");
+test("plan fits: a balance with every digit, a long account and hours, at each width", async (app) => {
   const failed = [];
   try {
     for (const width of WIDTHS) {
