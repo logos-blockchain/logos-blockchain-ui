@@ -4069,10 +4069,12 @@ QList<QPair<QString, quint64>> parseNotes(const QVariant& value)
 void BlockchainBackend::setBridgeStep(const QString& step, const QVariantMap& extra)
 {
     QVariantMap state{
-        {QStringLiteral("active"), step != QLatin1String("done") && step != QLatin1String("failed")},
+        {QStringLiteral("active"), step != QLatin1String("done") && step != QLatin1String("failed")
+                                       && step != QLatin1String("unanswered")},
         {QStringLiteral("step"), step},
         {QStringLiteral("amountLepta"), m_bridgeJob.amountLepta},
         {QStringLiteral("to"), m_bridgeJob.to},
+        {QStringLiteral("depositCode"), m_bridgeJob.depositCode},
         {QStringLiteral("splitHash"), m_bridgeJob.splitHash},
     };
     for (auto it = extra.cbegin(); it != extra.cend(); ++it)
@@ -4110,7 +4112,7 @@ QVariantMap BlockchainBackend::bridgeToLez(QString fromKeyHex, QString amount,
     if (!leptaFromToken(amount, &amountLepta, &amountError))
         return result::toVariantMap(result::err(amountError));
 
-    m_bridgeJob = BridgeJob{normalizeHex(fromKeyHex), amountLepta,
+    m_bridgeJob = BridgeJob{normalizeHex(fromKeyHex), amountLepta, depositCodeBase58,
                             QString::fromLatin1(metadata.toHex()), toLabel, QString(), 0};
     if (!m_bridgeTimer) {
         m_bridgeTimer = new QTimer(this);
@@ -4174,8 +4176,15 @@ void BlockchainBackend::bridgeDepositNote(const QString& noteId)
     args << lezChannelId().toLower() << QStringList{noteId} << m_bridgeJob.metadataHex
          << m_bridgeJob.from << QStringList{m_bridgeJob.from}
          << QString::number(kFeeMarginLepta) << QString();
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("channel_deposit_with_notes"), args));
+    const QVariant reply = m_blockchainClient->invokeRemoteMethod(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("channel_deposit_with_notes"), args);
+    // The node's own refusal is a LogosResult. Anything else is a call that timed out or broke
+    // off, and the node may still carry it out.
+    if (!reply.canConvert<LogosResult>()) {
+        setBridgeStep(QStringLiteral("unanswered"));
+        return;
+    }
+    const LogosResult r = reply.value<LogosResult>();
     if (!r.success) {
         bridgeFail(r.error.toString().isEmpty() ? tr("The deposit failed.") : r.error.toString());
         return;

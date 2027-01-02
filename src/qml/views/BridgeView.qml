@@ -37,7 +37,7 @@ ColumnLayout {
     // "", "checking", "ok", "missing" or "error", with the error's text.
     property string channelCheck: ""
     property string channelCheckDetail: ""
-    // BlockchainBackend.bridgeState: {active, step, amountLepta, to, splitHash, hash, error}.
+    // BlockchainBackend.bridgeState: {active, step, amountLepta, to, depositCode, splitHash, hash, error}.
     property var bridgeState: ({})
     // BlockchainBackend.noteLimits and combineState.
     property var noteLimits: ({})
@@ -68,6 +68,27 @@ ColumnLayout {
         readonly property bool nodeReady: root.nodeRunning && root.nodeOffReason.length === 0
         readonly property bool bridging: !!root.bridgeState.active
         readonly property string step: String(root.bridgeState.step || "")
+        // A deposit can't be undone, so once it is sent, or may have been, its amount is emptied
+        // and the next one typed anew. One typed for another account or of another size stays; so
+        // does a failed one, to try again. lastTargetCode: the amount is still that account's after a
+        // refused request has left none.
+        onStepChanged: if ((d.step === "done" || d.step === "unanswered") && root.bridgeState.depositCode === d.lastTargetCode && Units.compareLepta(d.amountLepta, root.bridgeState.amountLepta) === 0)
+            amountField.text = ""
+
+        // The account to bridge into, known by its deposit code: another one doesn't get the amount
+        // typed for the last. The same one handed over again, or a refused request, which leaves
+        // none, changes nothing.
+        readonly property string targetCode: root.target ? String(root.target.depositCode || "") : ""
+        property string lastTargetCode: ""
+        onTargetCodeChanged: {
+            if (d.targetCode.length === 0 || d.targetCode === d.lastTargetCode)
+                return;
+            if (d.lastTargetCode.length > 0)
+                amountField.text = "";
+            d.lastTargetCode = d.targetCode;
+        }
+        // Whether the last bridge went to the account in the form.
+        readonly property bool isForTarget: d.targetCode.length > 0 && root.bridgeState.depositCode === d.targetCode
 
         // The account to send from: as picked, then whatever the picker shows.
         property string pickedFrom: ""
@@ -274,10 +295,13 @@ ColumnLayout {
                 objectName: "bridgeResult"
                 Layout.fillWidth: true
                 readonly property bool sent: d.step === "done"
-                shown: d.step === "done" || d.step === "failed"
-                severity: sent ? LogosNotice.Success : LogosNotice.Error
-                title: sent ? qsTr("Deposit submitted. LEZ usually credits it within minutes; it's final after about 10 hours.") : qsTr("Bridge failed")
-                message: sent ? d.shortId(root.bridgeState.hash) : String(root.bridgeState.error || "")
+                readonly property bool unanswered: d.step === "unanswered"
+                // Under another account, or none yet: the amount and the account this outcome is for.
+                readonly property string whose: d.isForTarget ? "" : qsTr("%1 to %2").arg(Units.format(String(root.bridgeState.amountLepta || ""))).arg(d.shortId(root.bridgeState.to)) + "\n"
+                shown: d.step.length > 0 && !d.bridging
+                severity: sent ? LogosNotice.Success : unanswered ? LogosNotice.Warning : LogosNotice.Error
+                title: sent ? qsTr("Deposit submitted. LEZ usually credits it within minutes; it's final after about 10 hours.") : unanswered ? qsTr("No answer from the node") : qsTr("Bridge failed")
+                message: whose + (sent ? d.shortId(root.bridgeState.hash) : unanswered ? qsTr("The deposit may still have gone through. Before you try again, see if it reaches %1. That can take a few minutes.").arg(d.shortId(root.bridgeState.to)) : String(root.bridgeState.error || ""))
                 closable: false
                 actions: [
                     LogosCopyButton {

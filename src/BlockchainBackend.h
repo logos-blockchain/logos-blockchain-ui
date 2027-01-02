@@ -351,6 +351,7 @@ private:
     struct BridgeJob {
         QString from;
         QString amountLepta;
+        QString depositCode;
         QString metadataHex;
         QString to;
         QString splitHash;
