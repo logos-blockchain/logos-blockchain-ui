@@ -147,6 +147,24 @@
           installPhase = "touch $out";
         };
 
+      # ClaimLedger's totals (tests/claim-ledger).
+      claimLedgerTest = system:
+        let pkgs = pkgsFor system;
+        in pkgs.stdenv.mkDerivation {
+          name = "blockchain-ui-claim-ledger-test";
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./src/ClaimLedger.h ./src/ClaimLedger.cpp ./tests/claim-ledger ];
+          };
+          nativeBuildInputs = [ pkgs.cmake pkgs.qt6.qtbase ];
+          buildInputs = [ pkgs.qt6.qtbase ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/claim-ledger";
+          doCheck = true;
+          checkPhase = "./claim_ledger_test";
+          installPhase = "touch $out";
+        };
+
       # The amount fields' Units.js under Qt's own locale data (tests/units, #140).
       unitsTest = system:
         let
@@ -203,6 +221,7 @@
           intent-units = plainUnits system;
           intents = intentsTest system;
           block-model-replica = blockModelReplicaTest system;
+          claim-ledger = claimLedgerTest system;
           no-view-intents = noViewIntents system;
         })
         (systemsOf module.packages);

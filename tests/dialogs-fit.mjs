@@ -67,7 +67,6 @@ test("dialogs fit: in a short window every dialog stays inside it", async (app) 
   try {
     for (const [what, on, dialog, open, close] of [
       ["Reset the database", "resetDatabaseDialog", "resetDatabaseDialog", `resetDatabaseDialog.ask("/home/someone/.local/share/logos/blockchain/db")`, "resetDatabaseDialog.close()"],
-      ["Set up auto-claim", "claimableTicketsCard", "autoClaimSetupDialog", "autoClaimSetupDialog.begin()", "autoClaimSetupDialog.close()"],
       ["The node's config", "resetDatabaseDialog", "configUpgradeDialog", "configUpgradeDialog.configState = BlockchainBackend.ConfigStale",
        "configUpgradeDialog.configState = Qt.binding(function () { return root.backend ? root.backend.configState : BlockchainBackend.ConfigUnknown })"],
     ]) {

@@ -81,6 +81,24 @@ test("plan fields: what isn't an amount is not sent, and an empty field shows th
   expectEqual(await field(app, "text"), "15", "the field after an empty field was left");
 });
 
+test("plan fields: zero and an amount too large say so at the field and change nothing", async (app) => {
+  await change(app, { goalMode: 1, goalBalanceLepta: "15000000000" });
+  for (const [typed, why] of [["0", /above zero/], ["99999999999", /Too large/]]) {
+    await field(app, `(function () { textInput.forceActiveFocus(); text = ${JSON.stringify(typed)}; return text })()`);
+    // What Enter sends.
+    await field(app, "textInput.accepted(); true");
+    await sleep(800);
+    const said = await evalOn(app, "miningGoalBalanceError", "visible ? text : ''");
+    if (!why.test(said)) throw new Error(`${typed}: the field says ${JSON.stringify(said)}`);
+    expectEqual(await field(app, "text"), typed, "the field keeps what was typed");
+    expectEqual((await plan(app)).goalBalanceLepta, "15000000000", `the goal after ${typed}`);
+    expectEqual(await view(app, "_d.miningError"), "", "the dashboard's error");
+  }
+  await field(app, `(function () { text = ""; return text })()`);
+  expectEqual(await evalOn(app, "miningGoalBalanceError", "text"), "", "the error once the field changes");
+  await view(app, "root.forceActiveFocus(); true");
+});
+
 // A goal set while the field is hidden, or changed while it isn't being edited, shows there.
 test("plan fields: the field shows the plan's goal after a change made elsewhere", async (app) => {
   await change(app, { goalMode: 0 });

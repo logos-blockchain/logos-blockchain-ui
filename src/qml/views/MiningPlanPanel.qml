@@ -53,11 +53,20 @@ ColumnLayout {
     // The goal typed, once the person is done: sent if it is an amount above zero that
     // differs from the plan's. What isn't an amount stays, with its error under the
     // field; an empty field shows the plan's goal again.
+    property string goalProblem: ""
+    readonly property string largestGoalLepta: "18446744073709551615"   // the node counts in u64
     function applyGoal(text) {
         if (!root.ready)
             return
         const lepta = Units.toLepta(Units.normalizeInput(text))
-        if (lepta.length > 0 && Units.compareLepta(lepta, "0") > 0 && lepta !== root.c.goalBalanceLepta)
+        root.goalProblem = lepta.length === 0 ? ""
+            : Units.compareLepta(lepta, "0") <= 0 ? qsTr("Enter an amount above zero.")
+            : Units.compareLepta(lepta, root.largestGoalLepta) > 0
+              ? qsTr("Too large. The most is %1.").arg(Units.formatInput(root.largestGoalLepta))
+            : ""
+        if (root.goalProblem.length > 0)
+            return
+        if (lepta.length > 0 && lepta !== root.c.goalBalanceLepta)
             root.c.setGoalBalance(lepta)
         else if (String(text).trim().length === 0 || lepta === root.c.goalBalanceLepta)
             root.showGoal()
@@ -258,13 +267,14 @@ ColumnLayout {
                     // Not bound: a binding would rewrite the field mid-typing. It shows the
                     // plan's goal whenever it isn't being edited.
                     onVisibleChanged: if (visible) root.showGoal()
+                    onTextChanged: root.goalProblem = ""
                 }
                 // What's typed stays; what isn't an amount is said, and not sent.
                 LogosText {
                     objectName: "miningGoalBalanceError"
                     Layout.fillWidth: true
                     visible: goalBalanceField.visible && text.length > 0
-                    text: Units.inputError(goalBalanceField.text)
+                    text: Units.inputError(goalBalanceField.text) || root.goalProblem
                     color: Theme.palette.error
                     font.pixelSize: Theme.typography.secondaryText
                     wrapMode: Text.WordWrap

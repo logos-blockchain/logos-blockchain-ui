@@ -577,8 +577,7 @@ Rectangle {
         claimTargets: root.backend ? root.backend.powClaimTargets : []
         accounts: root.backend ? root.backend.accountRows : []
         stakeLepta: root.backend ? root.backend.stakeTotal : ""
-        claimsModel: root.miningClaimsModel
-        timeInfoJson: monitor.timeInfoJson
+        perDayLepta: Number(root.backend ? root.backend.powRewardsPerDayLepta : 0)
         onPlanChangeRequested: function(changes) {
             if (!root.backend)
                 return
@@ -1228,7 +1227,6 @@ Rectangle {
                         powStatusKnown: root.backend ? root.backend.powStatusKnown : false
                         powRewardsEnabled: root.backend ? root.backend.powRewardsEnabled : false
                         autoClaimArmed: root.backend ? root.backend.autoClaimArmed : false
-                        autoClaimSelfDisarmed: root.backend ? root.backend.autoClaimSelfDisarmed : false
                         claimTargets: root.backend ? root.backend.powClaimTargets : []
                         accountBalances: root.backend ? root.backend.accountBalances : ({})
 

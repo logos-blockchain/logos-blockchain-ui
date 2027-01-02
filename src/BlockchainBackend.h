@@ -504,6 +504,7 @@ private:
     // The last irreversible slot, straight off the processed-block stream. What
     // decides whether a recorded claim is counted yet.
     quint64 m_libSlot = 0;
+    quint64 m_tipSlot = 0;
     // A block carrying our claims arrived without a header id, so it could not
     // be queued. Latched: the schema does not change mid-run.
     bool m_warnedBlockIdMissing = false;
@@ -534,6 +535,11 @@ private:
         int toHour = 7;
     };
     MiningPlan m_plan;
+    // The config of the node m_plan belongs to.
+    QString m_planConfig;
+    // The last request the node refused, until it does it: claiming, starting,
+    // stopping, or empty.
+    QString m_planFailed;
     QTimer* m_planTimer = nullptr;
     // The node's status lags a request, so requests are spaced out; a change the
     // user makes resets both.
@@ -542,9 +548,10 @@ private:
     // Set by aboutToUnload(): from then on the plan neither reports nor acts.
     bool m_planHalted = false;
     void loadMiningPlan();
-    void saveMiningPlan() const;
+    void saveMiningPlan(const QString& config, const MiningPlan& plan) const;
     QString miningPlanPhase(QString* goalLepta) const;
     void evaluateMiningPlan();
+    void publishMiningPlan(const QString& phase, const QString& goalLepta);
 
     static const QString BLOCKCHAIN_MODULE_NAME;
     // TODO(logos-co/logos-liblogos#219): only reached for the PID behind the

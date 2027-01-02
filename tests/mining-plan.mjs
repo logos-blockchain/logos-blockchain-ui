@@ -2,7 +2,9 @@
 // or stops mining. These drive it the way the view does (miningController's
 // planChangeRequested → changeMiningPlan) and check what it refuses and when it holds
 // back. No node is started. Run with `nix run .#ui-tests`.
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));
@@ -47,7 +49,7 @@ function expectEqual(actual, expected, what) {
 test("mining plan: the backend keeps it and says what it decides", async (app) => {
   await planReady(app);
   const p = await plan(app);
-  for (const k of ["wanted", "goalMode", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour", "goalLepta", "phase"])
+  for (const k of ["wanted", "goalMode", "goalBalanceLepta", "scheduleMode", "fromHour", "toHour", "goalLepta", "phase", "failed"])
     if (!(k in p)) throw new Error(`miningPlan has no ${k}`);
 });
 
@@ -97,6 +99,72 @@ test("mining plan: with no node it holds back", async (app) => {
   expectEqual(await onView(app, "root.backend.autoClaimRunning"), false, "auto-claim asked for");
   expectEqual(await change(app, { wanted: false }), "", "the refusal");
   expectEqual((await plan(app)).phase, "off", "the phase once turned off");
+});
+
+// Settings and the wizard switch nodes by setting userConfig.
+async function useConfig(app, path) {
+  await onView(app, `root.backend.userConfig = ${JSON.stringify(path)}; true`);
+  await app.waitFor(async () => {
+    if (await onView(app, "root.backend.userConfig") !== path) throw new Error("not switched yet");
+  }, { timeout: 10000, interval: 200, description: `the config ${path}` });
+}
+
+async function waitForPlan(app, expected, what) {
+  await app.waitFor(async () => {
+    const p = await plan(app);
+    for (const [k, v] of Object.entries(expected)) expectEqual(p[k], v, `${what}: ${k}`);
+  }, { timeout: 5000, interval: 250, description: what });
+}
+
+test("mining plan: each node keeps its own, and a new node starts with mining off", async (app) => {
+  await planReady(app);
+  const dir = mkdtempSync(join(tmpdir(), "mining-plan-"));
+  const before = await onView(app, "root.backend.userConfig");
+  try {
+    const [a, b] = ["a.yaml", "b.yaml"].map((f) => join(dir, f));
+    for (const f of [a, b]) writeFileSync(f, "");
+    await useConfig(app, a);
+    const first = { wanted: true, goalMode: 1, goalBalanceLepta: "7000000000", scheduleMode: 1, fromHour: 3, toHour: 4 };
+    expectEqual(await change(app, first), "", "the refusal");
+
+    await useConfig(app, b);
+    await waitForPlan(app, { wanted: false, goalMode: 0, scheduleMode: 0 }, "the second node's plan");
+    expectEqual(await change(app, { goalMode: 1, goalBalanceLepta: "9000000000" }), "", "the refusal");
+
+    await useConfig(app, a);
+    await waitForPlan(app, first, "the first node's plan, back on it");
+
+    // A new node in a place an older one had: its plan does not come back.
+    const c = join(dir, "node", "user_config.yaml");
+    await useConfig(app, c);
+    expectEqual(await change(app, first), "", "the refusal");
+    await onView(app, `(function () {
+      logos.watch(root.backend.generateConfig(${JSON.stringify(c)}, [], 0, 0, "", "", true, 0, "", false),
+                  function (r) { if (!r.success) console.warn("mining plan test: " + r.error) },
+                  function (e) { console.warn("mining plan test: " + e) })
+      return true
+    })()`);
+    await app.waitFor(async () => { if (!existsSync(c)) throw new Error("no config yet"); },
+                      { timeout: 30000, interval: 250, description: "the new node's config" });
+    await waitForPlan(app, { wanted: false, goalMode: 0, scheduleMode: 0 }, "the new node's plan");
+  } finally {
+    await useConfig(app, before);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// What the node refuses, the plan names and the Mining card says.
+test("mining plan: a request the node refused shows on the Mining card", async (app) => {
+  await planReady(app);
+  try {
+    for (const [failed, words] of [["claiming", /Claiming failed/], ["starting", /Start failed/], ["stopping", /Stop failed/]]) {
+      await onView(app, `miningController.plan = { wanted: true, phase: "mining", failed: ${JSON.stringify(failed)} }; true`);
+      const caption = await onView(app, "miningController.cardCaption");
+      if (!words.test(caption)) throw new Error(`${failed}: the card says ${JSON.stringify(caption)}`);
+    }
+  } finally {
+    await onView(app, "miningController.plan = Qt.binding(function () { return root.backend ? root.backend.miningPlan : ({}) }); true");
+  }
 });
 
 run();

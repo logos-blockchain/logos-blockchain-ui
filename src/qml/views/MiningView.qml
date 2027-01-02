@@ -51,17 +51,10 @@ ColumnLayout {
     property bool powStatusKnown: false
     property bool powRewardsEnabled: false
     property bool autoClaimArmed: false
-    // Off because every target is done, rather than off because someone said so.
-    property bool autoClaimSelfDisarmed: false
     // Rows of { address, thresholdLepta, balanceLepta, balanceKnown, reached,
     // noCap }.
     property var claimTargets: []
     property var accountBalances: ({})
-    // The running node says it has nothing to auto-claim to, so auto-claim
-    // can't turn on until it has.
-    readonly property bool noAutoClaimTargets:
-        root.nodeRunning && root.powStatusKnown && root.claimTargets.length === 0
-
     signal claimRequested(string addressHex)
     // MiningController (#116): whether mining should run, and the plan behind it.
     property var controller: null
@@ -72,16 +65,12 @@ ColumnLayout {
     // An auto-claim target with no cap: every ticket is paid while mining runs.
     readonly property string noCapThreshold: "18446744073709551615"
 
-    // The page reports back on a save from the setup dialog.
+    // The page reports back on a save of the plan's account.
     function autoClaimSetupFailed(message) {
-        autoClaimSetupDialog.busy = false
-        autoClaimSetupDialog.errorMessage = message
         miningPlan.payeeBusy = false
         miningPlan.payeeError = message
     }
     function autoClaimSetupFinished() {
-        autoClaimSetupDialog.busy = false
-        autoClaimSetupDialog.close()
         miningPlan.payeeSaved()
     }
     // ---- Claim history ----
@@ -123,37 +112,6 @@ ColumnLayout {
                        .arg(root.soonestExpirySlots)
         }
 
-        function accountName(address) {
-            for (var i = 0; i < root.accounts.length; ++i) {
-                if (root.accounts[i].address === address)
-                    return root.accounts[i].name || root.accounts[i].roleLabel || ""
-            }
-            return ""
-        }
-
-        // Tickets are piling up and nothing is going to claim them. The
-        // combination the app could not see before pow_status, and the one that
-        // cost 170k tickets in logos-blockchain-module#86.
-        // One line under the auto-claim switch; the first that applies wins.
-        readonly property string autoClaimHint: {
-            if (!root.nodeRunning)
-                return ""
-            if (!root.powStatusKnown && !root.chainOnline)
-                return qsTr("Available once the node is online.")
-            if (!root.powStatusKnown)
-                return qsTr("This node's module does not report auto-claim's state, so the "
-                            + "switch shows what was last asked for.")
-            if (root.claimTargets.length === 0)
-                return qsTr("Auto-claim is off: no account is set for it to pay. Switch it on "
-                            + "to choose one.")
-            if (root.autoClaimSelfDisarmed)
-                return qsTr("Every target has reached the balance it stops at, so the node "
-                            + "turned auto-claim off. Switch it on to change the targets.")
-            if (root.autoClaimArmed && !root.miningActive)
-                return qsTr("On, but there is nothing to claim until mining is running.")
-            return ""
-        }
-
         readonly property string stakeCaption: {
             if (!root.controller || root.controller.stakeLepta.length === 0)
                 return ""
@@ -165,18 +123,9 @@ ColumnLayout {
             return parts.join(" · ")
         }
 
-        function currentTargets() {
-            return root.claimTargets.map(function(target) {
-                return { public_key: target.address, threshold: target.thresholdLepta }
-            })
-        }
         readonly property string payNowAddress: root.controller
             ? (root.controller.payeeAddress.length > 0 ? root.controller.payeeAddress : root.controller.defaultPayeeAddress)
             : ""
-
-        readonly property bool miningIntoNothing:
-            root.powStatusKnown && root.miningActive && !root.autoClaimArmed
-            && root.claimableTickets > 0
 
         readonly property string awaitingPayoutCaption: {
             if (root.submittedCount > 0 && root.pendingCount > 0)
@@ -357,18 +306,6 @@ ColumnLayout {
         onKeepPayingRequested: root.autoClaimTargetsSaveRequested(root.claimTargets.map(function(target) {
             return { public_key: target.address, threshold: root.noCapThreshold }
         }))
-    }
-
-    AutoClaimSetupDialog {
-        id: autoClaimSetupDialog
-        objectName: "autoClaimSetupDialog"
-        accounts: root.accounts
-        balances: root.accountBalances
-        onSaveRequested: function(targets) {
-            autoClaimSetupDialog.busy = true
-            autoClaimSetupDialog.errorMessage = ""
-            root.autoClaimTargetsSaveRequested(targets)
-        }
     }
 
     // ---- Claim history ----

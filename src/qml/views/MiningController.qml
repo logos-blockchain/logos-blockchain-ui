@@ -21,7 +21,7 @@ Item {
     // --- In ---
     // BlockchainBackend.miningPlan:
     // { wanted, goalMode, goalBalanceLepta, scheduleMode, fromHour, toHour,
-    //   goalLepta, phase }
+    //   goalLepta, phase, failed }
     property var plan: ({})
     property bool miningActive: false
     property bool powStatusKnown: false
@@ -29,8 +29,7 @@ Item {
     property var claimTargets: []
     property var accounts: []
     property string stakeLepta: ""        // this node's stake (aged leader notes)
-    property var claimsModel: null        // mining claims: { value (lepta), slot }
-    property string timeInfoJson: ""
+    property double perDayLepta: 0        // mined a day, over the last week at most
 
     // --- Out ---
     // Keys as BlockchainBackend.changeMiningPlan takes them.
@@ -46,6 +45,8 @@ Item {
     // off · nodeOff · unknown · noPayee · capReached · goalUnknown · goalReached ·
     // outsideHours · catchingUp · mining
     readonly property string phase: root.plan.phase || "unknown"
+    // What the node refused and the plan keeps trying: claiming · starting · stopping · ""
+    readonly property string failed: root.plan.failed || ""
 
     function setWanted(on) { root.planChangeRequested({ wanted: on }) }
     function setGoalMode(mode) { root.planChangeRequested({ goalMode: mode }) }
@@ -87,21 +88,6 @@ Item {
     readonly property double goalLepta: String(root.plan.goalLepta || "").length > 0 ? Number(root.plan.goalLepta) : -1
     readonly property bool goalReached: root.phase === "goalReached"
 
-    // Mined in the last 7 days (slots are seconds), from the claims history.
-    readonly property double currentSlot: {
-        try { return Number(JSON.parse(root.timeInfoJson || "{}").current_slot || 0) } catch (e) { return 0 }
-    }
-    property double minedInWindowLepta: 0
-    function recountRate() {
-        let sum = 0
-        for (let i = 0; i < claimRows.count; ++i) {
-            const row = claimRows.objectAt(i)
-            if (row && root.currentSlot > 0 && root.currentSlot - Number(row.slot) <= 7 * 24 * 3600)
-                sum += Number(row.value || 0)
-        }
-        root.minedInWindowLepta = sum
-    }
-    readonly property double perDayLepta: root.minedInWindowLepta / 7
     readonly property string etaText: {
         if (root.goalLepta < 0 || root.goalReached) return ""
         if (root.perDayLepta <= 0) return qsTr("not enough mining in the last 7 days to estimate")
@@ -110,22 +96,16 @@ Item {
         return qsTr("about %n day(s) at your rate", "", Math.max(1, Math.ceil(days)))
     }
 
-    Instantiator {
-        id: claimRows
-        model: root.claimsModel
-        delegate: QtObject {
-            required property var value
-            required property var slot
-        }
-        onObjectAdded: Qt.callLater(root.recountRate)
-        onObjectRemoved: Qt.callLater(root.recountRate)
-    }
-
     // --- The schedule ---
     function hourLabel(h) { return (h < 10 ? "0" : "") + h + ":00" }
 
     // --- The words ---
     readonly property string statusText: {
+        switch (root.failed) {
+        case "claiming": return qsTr("The node couldn't turn on claiming, so nothing mined is paid yet. Trying again.")
+        case "starting": return qsTr("The node couldn't start mining. Trying again.")
+        case "stopping": return qsTr("The node couldn't stop mining. Trying again.")
+        }
         switch (root.phase) {
         case "off": return qsTr("Mining is off.")
         case "nodeOff": return qsTr("Start the node to mine.")
@@ -146,6 +126,11 @@ Item {
     // The Mining card: a word, and why in a few more.
     readonly property string cardValue: root.miningActive ? qsTr("Active") : qsTr("Stopped")
     readonly property string cardCaption: {
+        switch (root.failed) {
+        case "claiming": return qsTr("Claiming failed, trying again")
+        case "starting": return qsTr("Start failed, trying again")
+        case "stopping": return qsTr("Stop failed, trying again")
+        }
         switch (root.phase) {
         case "off": return qsTr("Start mining at the top")
         case "nodeOff": return qsTr("The node is stopped")
@@ -182,13 +167,4 @@ Item {
     readonly property string buttonTip: root.waiting
         ? root.statusText + " " + qsTr("Press to turn mining off.")
         : root.statusText
-
-    Timer {
-        // The 7-day rate moves with the clock as well as with new claims.
-        interval: 60000
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: root.recountRate()
-    }
 }

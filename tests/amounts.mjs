@@ -1,4 +1,4 @@
-// Bridge's amount, Channel Deposit's max fee and the auto-claim threshold as their views wire
+// Bridge's amount, Channel Deposit's max fee and the mining goal as their views wire
 // them (#140): typed key by key, every key stays; "." and "," are both the decimal mark; what
 // isn't an amount, a figure that reads either way included, is refused in words and can't be
 // sent; and what is sent is the amount typed, in canonical tokens. Units.js itself is
@@ -141,49 +141,45 @@ test("amounts: Channel Deposit's max fee keeps what's typed, refuses what isn't 
   }
 });
 
-test("amounts: the auto-claim threshold keeps what's typed, refuses what isn't an amount, adds the amount typed, and is prefilled so it reads back", async (app) => {
+test("amounts: the mining goal keeps what's typed, refuses what isn't an amount, sends the amount typed, and is prefilled so it reads back", async (app) => {
   const m = await marks(app);
-  const { point, other } = m;
-  const at = async (text) => JSON.parse(await onNamed(app, "setupPowThresholdField", `(function () {
-      d.pendingAccount = "${ACCOUNT}"
-      ${typeInto("thresholdField", text)}
-      return JSON.stringify({ held: thresholdField.text, error: thresholdError.text, lepta: d.typedThreshold,
-                              valid: d.typedThresholdValid })
+  const { other } = m;
+  const before = await onView(app, "root.backend.miningPlan.goalBalanceLepta");
+  // Typed and left: what the panel asks the plan for.
+  const at = async (text) => JSON.parse(await onNamed(app, "miningGoalBalance", `(function () {
+      const sent = [], capture = function (changes) { sent.push(changes.goalBalanceLepta) }
+      root.c.planChangeRequested.connect(capture)
+      ${typeInto("goalBalanceField", text)}
+      root.applyGoal(goalBalanceField.text)
+      root.c.planChangeRequested.disconnect(capture)
+      return JSON.stringify({ held: goalBalanceField.text, error: Units.inputError(goalBalanceField.text), sent: sent })
   })()`));
-  for (const text of ["0.5", "0,5"]) {
-    const r = await at(text);
-    expectEqual(r.held, text, `the field after ${text}`);
-    expectEqual(r.lepta, "500000000", `the threshold for ${text}`);
-    expectEqual(r.valid, true, `Add for ${text}`);
-    expectEqual(r.error, "", `the error for ${text}`);
+  try {
+    // Three amounts: one the plan already has isn't sent again.
+    for (const [text, lepta] of [["0.5", "500000000"], ["0,25", "250000000"], [`0${other}75`, "750000000"]]) {
+      const r = await at(text);
+      expectEqual(r.held, text, `the field after ${text}`);
+      expectEqual(r.error, "", `the error for ${text}`);
+      expectEqual(JSON.stringify(r.sent), JSON.stringify([lepta]), `the goal sent for ${text}`);
+    }
+    for (const [text, error] of refused(m)) {
+      const r = await at(text);
+      expectEqual(r.held, text, `the field after ${text}`);
+      expectEqual(r.error, error, `the error for ${text}`);
+      expectEqual(JSON.stringify(r.sent), "[]", `the goal sent for ${text}`);
+    }
+    // A goal of a thousand tokens and up is where a grouped prefill reads either way.
+    const r = JSON.parse(await onNamed(app, "miningGoalBalance", `(function () {
+        const text = Units.formatInput("1000000000000")
+        return JSON.stringify({ text: text, error: Units.inputError(text), lepta: Units.toLepta(Units.normalizeInput(text)) })
+    })()`));
+    expectEqual(r.text, "1000", "the prefilled goal");
+    expectEqual(r.error, "", "the error for the prefilled goal");
+    expectEqual(r.lepta, "1000000000000", "the prefilled goal read back");
+  } finally {
+    await onNamed(app, "miningGoalBalance", `(function () {
+        root.c.setGoalBalance("${before}"); goalBalanceField.text = ""; root.showGoal(); return true })()`);
   }
-  for (const [text, error] of refused(m)) {
-    const r = await at(text);
-    expectEqual(r.held, text, `the field after ${text}`);
-    expectEqual(r.error, error, `the error for ${text}`);
-    expectEqual(r.valid, false, `Add for ${text}`);
-  }
-
-  const r = JSON.parse(await onNamed(app, "setupPowThresholdField", `(function () {
-      const out = {}
-      // What Add puts in the list, typed with the other mark.
-      d.pendingAccount = "${ACCOUNT}"
-      ${typeInto("thresholdField", `0${other}75`)}
-      d.addTarget()
-      out.added = root.targets().filter(t => t.public_key === "${ACCOUNT}").map(t => t.threshold)
-      // A default a thousand tokens and up is where a grouped prefill reads either way.
-      const before = root.defaultThreshold
-      root.defaultThreshold = "1000000000000"
-      root.reset()
-      out.prefill = { text: thresholdField.text, error: thresholdError.text, lepta: d.typedThreshold }
-      root.defaultThreshold = before
-      root.reset()
-      return JSON.stringify(out)
-  })()`));
-  expectEqual(JSON.stringify(r.added), JSON.stringify(["750000000"]), "the threshold Add puts in the list");
-  expectEqual(r.prefill.text, "1000", "the prefilled threshold");
-  expectEqual(r.prefill.error, "", "the error for the prefilled threshold");
-  expectEqual(r.prefill.lepta, "1000000000000", "the prefilled threshold read back");
 });
 
 // Last: its Confirm really asks the backend, which with no node answers later with an error.
