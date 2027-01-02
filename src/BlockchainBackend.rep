@@ -176,6 +176,10 @@ class BlockchainBackend
     // it counted the change as income and ran above the wallet balance without
     // bound. The event's note is the minted reward and nothing else.
     PROP(QString powRewardsLepta READONLY)
+    // The average a day over the last week, or since the first claim when that is
+    // more recent, claims not final yet included: what the mining plan's time
+    // estimate goes by. Empty until known.
+    PROP(QString powRewardsPerDayLepta READONLY)
     // Whether auto-claim was last started from here, seeded from the config's
     // pow.auto_claim.targets. Intent and inference, like miningRequested, and
     // the fallback for autoClaimArmed when pow_status is unavailable.
@@ -285,6 +289,23 @@ class BlockchainBackend
     // are undone by a node restart rather than by writing the config back.
     SLOT(QVariantMap powStartAutoClaim())
     SLOT(QVariantMap powStopAutoClaim())
+    // The mining plan (#116): whether the user wants to mine, a balance to
+    // stop at, if any, and the hours mining may run in. Kept by this app for each
+    // node (by its config), which starts and stops mining at runtime to follow it
+    // while the node runs. A new node starts with mining off.
+    // miningPlan reads:
+    //   { wanted, goalMode: 0 none|1 balance, goalBalanceLepta,
+    //     scheduleMode: 0 any time|1 between the hours, fromHour, toHour,
+    //     goalLepta ("" without a goal), phase, failed }
+    // phase is what the plan decides now: off, nodeOff, unknown, noPayee,
+    // capReached, goalUnknown, goalReached, outsideHours, catchingUp or mining. It
+    // acts only on a verdict: unknown, goalUnknown and nodeOff change nothing.
+    // failed is the request the node refused and the plan keeps repeating:
+    // claiming, starting, stopping, or "".
+    PROP(QVariantMap miningPlan READONLY)
+    // Changes the keys given, all or none: an unknown key or a value out of range
+    // refuses the whole call.
+    SLOT(QVariantMap changeMiningPlan(QVariantMap changes))
     // PoW config, edited into an already-generated user_config.yaml. The node
     // reads it once when its PoW service starts, so the wizard offers it while
     // the config is being written and before the node has ever run.

@@ -47,6 +47,9 @@ jobs:
       - name: Replicas opened while blocks stream in, as a reopen during a sync does
         run: nix build -L .#checks.x86_64-linux.block-model-replica
 
+      - name: The claim ledger's totals, which the mining plan's time estimate goes by
+        run: nix build -L .#checks.x86_64-linux.claim-ledger
+
   units:
     name: amounts as typed, under Qt's own locales (nix flake check)
     runs-on: ubuntu-latest
