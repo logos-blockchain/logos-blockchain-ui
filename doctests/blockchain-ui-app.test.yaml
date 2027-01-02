@@ -352,7 +352,7 @@ sections:
                 kind of claim each is scoped to.
 
                 Under the stats sits the plan: the account mining pays into,
-                the share of the total stake to stop at, and when to mine. The
+                the balance to stop at, if any, and when to mine. The
                 header button starts and stops mining; the plan decides when it
                 actually runs.
 
